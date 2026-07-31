@@ -16,11 +16,11 @@ from livekit.plugins import (
     ai_coustics,
     silero,
 )
-from livekit.plugins.turn_detector.multilingual import MultilingualModel
+
 
 logger = logging.getLogger("agent-auto-ace")
 
-load_dotenv(".env.local")
+load_dotenv()
 
 
 class DefaultAgent(Agent):
@@ -111,7 +111,7 @@ async def entrypoint(ctx: JobContext):
             voice="cgSgspJ2msm6clMCkdW9",
             language="en-US"
         ),
-        turn_handling=TurnHandlingOptions(turn_detection=MultilingualModel()),
+        turn_handling=TurnHandlingOptions(turn_detection=inference.TurnDetector()),
         vad=ctx.proc.userdata["vad"],
         preemptive_generation=True,
     )
