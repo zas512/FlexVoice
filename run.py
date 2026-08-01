@@ -6,7 +6,7 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 if __name__ == "__main__":
-    print("🚗 Starting AutoAce Voice Agent Server...")
+    print("📞 Starting FlexVoice Voice Agent Server...")
     print("=" * 50)
     print("Services:")
     print("  - FastAPI Server: http://localhost:8000")

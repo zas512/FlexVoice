@@ -25,7 +25,7 @@ Ensure you have the following installed:
 
 ```bash
 git clone <repository-url>
-cd autoace-voice-agent
+cd flexvoice
 ```
 
 ---
@@ -112,7 +112,7 @@ docker-compose ps
 Populate the database with sample data.
 
 ```bash
-uv run python seed_data.py
+uv run python app/db/seed_data.py
 ```
 
 ---
@@ -158,7 +158,7 @@ Place it in the project root.
 Example:
 
 ```text
-autoace-voice-agent/
+flexvoice/
 │
 ├── app/
 ├── credentials.json
@@ -317,7 +317,7 @@ If everything is configured correctly, the voice agent should answer and begin t
 # Project Structure
 
 ```text
-autoace-voice-agent/
+flexvoice/
 │
 ├── app/
 ├── docker-compose.yml

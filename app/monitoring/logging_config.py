@@ -29,7 +29,7 @@ def setup_logging():
     
     # File handler (JSON format for log aggregation)
     file_handler = RotatingFileHandler(
-        "logs/autoace.log",
+        "logs/flexvoice.log",
         maxBytes=10485760,  # 10MB
         backupCount=10
     )
@@ -40,7 +40,7 @@ def setup_logging():
     
     # Error file handler
     error_handler = RotatingFileHandler(
-        "logs/autoace_errors.log",
+        "logs/flexvoice_errors.log",
         maxBytes=10485760,
         backupCount=5
     )

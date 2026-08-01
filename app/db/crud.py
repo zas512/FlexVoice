@@ -1,7 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from typing import Optional, List
-from app.db.models import Customer, Appointment, CallLog, DealershipInfo
+from app.db.models import Customer, Appointment, CallLog, CompanyInfo
 
 # Customer operations
 async def get_customer_by_phone(db: AsyncSession, phone: str) -> Optional[Customer]:
@@ -59,20 +59,20 @@ async def update_call_log(db: AsyncSession, call_sid: str, **kwargs) -> Optional
     )
     await db.commit()
 
-# Dealership info operations
-async def get_dealership_info(db: AsyncSession, category: Optional[str] = None) -> List[DealershipInfo]:
-    query = select(DealershipInfo).where(DealershipInfo.is_active == True)
+# Company info operations
+async def get_company_info(db: AsyncSession, category: Optional[str] = None) -> List[CompanyInfo]:
+    query = select(CompanyInfo).where(CompanyInfo.is_active == True)
     if category:
-        query = query.where(DealershipInfo.category == category)
+        query = query.where(CompanyInfo.category == category)
     result = await db.execute(query)
     return result.scalars().all()
 
-async def search_dealership_info(db: AsyncSession, query_text: str) -> List[DealershipInfo]:
+async def search_company_info(db: AsyncSession, query_text: str) -> List[CompanyInfo]:
     # Simple search - in production, use proper full-text search
     result = await db.execute(
-        select(DealershipInfo).where(
-            DealershipInfo.is_active == True,
-            DealershipInfo.question.ilike(f"%{query_text}%")
+        select(CompanyInfo).where(
+            CompanyInfo.is_active == True,
+            CompanyInfo.question.ilike(f"%{query_text}%")
         )
     )
     return result.scalars().all()

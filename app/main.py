@@ -29,23 +29,23 @@ twilio_handler = TwilioHandler()
 async def lifespan(app: FastAPI):
     """Application lifespan events"""
     # Startup
-    logger.info("Starting AutoAce Voice Agent...")
+    logger.info("Starting FlexVoice Voice Agent...")
     await init_db()
     await redis_service.connect()
     setup_metrics(app)
-    logger.info("AutoAce Voice Agent started successfully!")
+    logger.info("FlexVoice Voice Agent started successfully!")
     
     yield
     
     # Shutdown
-    logger.info("Shutting down AutoAce Voice Agent...")
+    logger.info("Shutting down FlexVoice Voice Agent...")
     await redis_service.disconnect()
-    logger.info("AutoAce Voice Agent shut down.")
+    logger.info("FlexVoice Voice Agent shut down.")
 
 # Create FastAPI app
 app = FastAPI(
-    title="AutoAce Voice Agent API",
-    description="AI-powered voice agent for car dealerships",
+    title="FlexVoice Voice Agent API",
+    description="AI-powered customizable voice agent",
     version="2.0.0",
     lifespan=lifespan
 )
@@ -68,7 +68,7 @@ app.include_router(dashboard_router)
 @app.get("/")
 async def root():
     return {
-        "name": "AutoAce Voice Agent",
+        "name": "FlexVoice Voice Agent",
         "version": "2.0.0",
         "status": "operational",
         "docs": "/docs",
@@ -100,7 +100,7 @@ async def handle_incoming_call(
         
         # Create new agent for this call
         agent = VoiceAgent(
-            dealership_name=config.DEALERSHIP_NAME,
+            company_name=config.COMPANY_NAME,
             redis_service=redis_service,
             call_sid=CallSid
         )
@@ -150,7 +150,7 @@ async def handle_gather(
             
             # Recreate agent with Redis session
             agent = VoiceAgent(
-                dealership_name=config.DEALERSHIP_NAME,
+                company_name=config.COMPANY_NAME,
                 redis_service=redis_service,
                 call_sid=CallSid
             )

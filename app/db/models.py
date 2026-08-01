@@ -44,8 +44,8 @@ class CallLog(Base):
     outcome = Column(String(100), nullable=True)  # booked_appointment, transferred, message_taken, etc.
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-class DealershipInfo(Base):
-    __tablename__ = "dealership_info"
+class CompanyInfo(Base):
+    __tablename__ = "company_info"
     
     id = Column(Integer, primary_key=True, index=True)
     category = Column(String(100))  # 'hours', 'services', 'inventory', 'policies'

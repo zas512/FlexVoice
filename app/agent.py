@@ -3,15 +3,16 @@ from typing import Dict, Any, List
 from app.services.llm_service import LLMService
 from app.tools.appointment_tools import book_appointment, check_appointment_status
 from app.tools.customer_tools import save_customer_data, get_customer_info
-from app.tools.dealership_tools import get_dealership_info
+from app.tools.company_tools import get_company_info
 from app.db.crud import create_call_log, update_call_log
 from app.db.database import AsyncSessionLocal
+from app.config import config
 import json
 
 class VoiceAgent:
-    def __init__(self, dealership_name: str = None):
+    def __init__(self, company_name: str = None, **kwargs):
         self.llm = LLMService()
-        self.dealership_name = dealership_name or "AutoAce Premium Motors"
+        self.company_name = company_name or kwargs.get('dealership_name') or config.COMPANY_NAME
         self.conversation_history = []
         self.current_call_sid = None
         
@@ -120,8 +121,8 @@ class VoiceAgent:
                 )
             elif func_name == "check_appointment_status":
                 return await check_appointment_status(int(params.get('appointment_id', 0)))
-            elif func_name == "get_dealership_info":
-                return await get_dealership_info(params.get('query', ''))
+            elif func_name == "get_company_info":
+                return await get_company_info(params.get('query', ''))
             else:
                 return {"success": False, "message": "Unknown tool requested."}
                 
@@ -131,7 +132,7 @@ class VoiceAgent:
     
     async def get_greeting(self) -> str:
         """Get the initial greeting"""
-        greeting = f"Hi, thanks for calling {self.dealership_name}. I'm your AI service advisor and can help book an appointment, check on a repair, or direct your call. What can I help you with today?"
+        greeting = f"Hi, thanks for calling {self.company_name}. I'm your AI assistant and can help book an appointment, check status, or answer questions. What can I help you with today?"
         self.conversation_history.append({
             "role": "assistant",
             "content": greeting

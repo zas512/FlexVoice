@@ -1,8 +1,8 @@
 groups:
-  - name: autoace_alerts
+  - name: flexvoice_alerts
     rules:
       - alert: HighErrorRate
-        expr: rate(autoace_errors_total[5m]) > 0.05
+        expr: rate(flexvoice_errors_total[5m]) > 0.05
         for: 5m
         labels:
           severity: critical
@@ -11,7 +11,7 @@ groups:
           description: "Error rate is {{ $value }} errors per second"
 
       - alert: HighLatency
-        expr: histogram_quantile(0.95, rate(autoace_request_duration_seconds_bucket[5m])) > 2
+        expr: histogram_quantile(0.95, rate(flexvoice_request_duration_seconds_bucket[5m])) > 2
         for: 5m
         labels:
           severity: warning
@@ -20,16 +20,16 @@ groups:
           description: "95th percentile latency is {{ $value }}s"
 
       - alert: ServiceDown
-        expr: autoace_service_health == 0
+        expr: flexvoice_service_health == 0
         for: 1m
         labels:
           severity: critical
         annotations:
           summary: "Service is down"
-          description: "AutoAce service health check failed"
+          description: "FlexVoice service health check failed"
 
       - alert: HighActiveCalls
-        expr: autoace_active_connections > 50
+        expr: flexvoice_active_connections > 50
         for: 5m
         labels:
           severity: warning

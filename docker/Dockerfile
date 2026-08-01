@@ -16,8 +16,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Create non-root user
-RUN useradd -m -u 1000 autoace && chown -R autoace:autoace /app
-USER autoace
+RUN useradd -m -u 1000 flexvoice && chown -R flexvoice:flexvoice /app
+USER flexvoice
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

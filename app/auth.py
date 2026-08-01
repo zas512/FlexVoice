@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from app.config import config
 
 # Security configuration
-SECRET_KEY = config.SECRET_KEY or "autoace-secret-key-change-in-production"
+SECRET_KEY = config.SECRET_KEY or "flexvoice-secret-key-change-in-production"
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 
@@ -38,16 +38,16 @@ class User(BaseModel):
 USERS_DB = {
     "admin": {
         "username": "admin",
-        "full_name": "AutoAce Admin",
-        "email": "admin@autoace.com",
-        "hashed_password": pwd_context.hash("autoace_admin_2024"),
+        "full_name": "FlexVoice Admin",
+        "email": "admin@flexvoice.com",
+        "hashed_password": pwd_context.hash("flexvoice_admin_2026"),
         "disabled": False,
     }
 }
 
 # API Keys for service-to-service communication
 API_KEYS = {
-    "autoace-internal-key": "internal_service",
+    "flexvoice-internal-key": "internal_service",
     "dashboard-key": "admin_dashboard"
 }
 

@@ -5,7 +5,7 @@ load_dotenv()
 
 class Config:
     # Database
-    DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+asyncpg://autoace:autoace123@localhost:5432/autoace_db")
+    DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+asyncpg://flexvoice:flexvoice123@localhost:5432/flexvoice_db")
     
     # Twilio
     TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
@@ -29,19 +29,29 @@ class Config:
     # Server
     NGROK_URL = os.getenv("NGROK_URL", "http://localhost:8000")
     
-    # Dealership Info (configurable per dealership)
-    DEALERSHIP_NAME = os.getenv("DEALERSHIP_NAME", "AutoAce Premium Motors")
-    DEALERSHIP_HOURS = os.getenv("DEALERSHIP_HOURS", "Monday through Friday 9 AM to 7 PM, Saturday 10 AM to 5 PM")
-    DEALERSHIP_ADDRESS = os.getenv("DEALERSHIP_ADDRESS", "1234 Auto Drive, Car City, CA 90210")
-    DEALERSHIP_PHONE = os.getenv("DEALERSHIP_PHONE", "555-0123")
+    # Company Info (configurable per company)
+    COMPANY_NAME = os.getenv("COMPANY_NAME", os.getenv("DEALERSHIP_NAME", "FlexVoice Premium Systems"))
+    COMPANY_HOURS = os.getenv("COMPANY_HOURS", os.getenv("DEALERSHIP_HOURS", "Monday through Friday 9 AM to 6 PM"))
+    COMPANY_ADDRESS = os.getenv("COMPANY_ADDRESS", os.getenv("DEALERSHIP_ADDRESS", "123 Flex Tower, Voice City, CA 90001"))
+    COMPANY_PHONE = os.getenv("COMPANY_PHONE", os.getenv("DEALERSHIP_PHONE", "555-9000"))
+
+    # Backwards compatibility compatibility mappings
+    DEALERSHIP_NAME = COMPANY_NAME
+    DEALERSHIP_HOURS = COMPANY_HOURS
+    DEALERSHIP_ADDRESS = COMPANY_ADDRESS
+    DEALERSHIP_PHONE = COMPANY_PHONE
+
+    # Agent Customization
+    AGENT_NAME = os.getenv("AGENT_NAME", "FlexVoice Agent")
+    AGENT_INSTRUCTIONS = os.getenv("AGENT_INSTRUCTIONS")
 
     # Redis
     REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-    REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "autoace_redis")
+    REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "flexvoice_redis")
 
     # Security
     SECRET_KEY = os.getenv("SECRET_KEY", "change-this-in-production-use-random-string")
-    API_KEY = os.getenv("API_KEY", "autoace-internal-key")
+    API_KEY = os.getenv("API_KEY", "flexvoice-internal-key")
 
     # Monitoring
     PROMETHEUS_MULTIPROC_DIR = os.getenv("PROMETHEUS_MULTIPROC_DIR", "/tmp")
