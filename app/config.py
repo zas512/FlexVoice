@@ -35,4 +35,16 @@ class Config:
     DEALERSHIP_ADDRESS = os.getenv("DEALERSHIP_ADDRESS", "1234 Auto Drive, Car City, CA 90210")
     DEALERSHIP_PHONE = os.getenv("DEALERSHIP_PHONE", "555-0123")
 
+    # Redis
+    REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "autoace_redis")
+
+    # Security
+    SECRET_KEY = os.getenv("SECRET_KEY", "change-this-in-production-use-random-string")
+    API_KEY = os.getenv("API_KEY", "autoace-internal-key")
+
+    # Monitoring
+    PROMETHEUS_MULTIPROC_DIR = os.getenv("PROMETHEUS_MULTIPROC_DIR", "/tmp")
+    ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+
 config = Config()

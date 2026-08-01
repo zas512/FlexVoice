@@ -1,0 +1,37 @@
+{
+  "dashboard": {
+    "title": "AutoAce Voice Agent Dashboard",
+    "panels": [
+      {
+        "title": "Active Calls",
+        "type": "stat",
+        "targets": [
+          {
+            "expr": "autoace_active_connections",
+            "legendFormat": "Active Calls"
+          }
+        ]
+      },
+      {
+        "title": "Call Volume",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "rate(autoace_requests_total{endpoint='/voice/incoming'}[5m])",
+            "legendFormat": "Calls per second"
+          }
+        ]
+      },
+      {
+        "title": "Response Time",
+        "type": "graph",
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(autoace_request_duration_seconds_bucket[5m]))",
+            "legendFormat": "P95 Response Time"
+          }
+        ]
+      }
+    ]
+  }
+}
