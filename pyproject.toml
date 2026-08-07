@@ -35,6 +35,7 @@ dependencies = [
     "python-jose[cryptography]>=3.5.0",
     "python-json-logger>=4.1.0",
     "python-multipart>=0.0.32",
+    "prisma>=0.15.0",
     "redis>=8.1.0",
     "slowapi>=0.1.10",
     "sqlalchemy>=2.0.51",

@@ -1,29 +1,48 @@
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy.orm import declarative_base
+import os
+
+from prisma import Prisma
+
 from app.config import config
 
-engine = create_async_engine(
-    config.DATABASE_URL,
-    echo=True,
-    pool_size=20,
-    max_overflow=10
+os.environ.setdefault(
+    "PRISMA_DATABASE_URL",
+    config.DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://", 1),
 )
 
-AsyncSessionLocal = async_sessionmaker(
-    engine,
-    class_=AsyncSession,
-    expire_on_commit=False
-)
+prisma = Prisma()
 
-Base = declarative_base()
+
+async def ensure_db_connected() -> Prisma:
+    if not prisma.is_connected():
+        await prisma.connect()
+    return prisma
+
+
+async def disconnect_db() -> None:
+    if prisma.is_connected():
+        await prisma.disconnect()
+
+
+class _PrismaSessionContext:
+    async def __aenter__(self) -> Prisma:
+        return await ensure_db_connected()
+
+    async def __aexit__(self, exc_type, exc, tb) -> bool:
+        return False
+
+
+class _PrismaSessionFactory:
+    def __call__(self) -> _PrismaSessionContext:
+        return _PrismaSessionContext()
+
+
+AsyncSessionLocal = _PrismaSessionFactory()
+
 
 async def get_db():
-    async with AsyncSessionLocal() as session:
-        try:
-            yield session
-        finally:
-            await session.close()
+    db = await ensure_db_connected()
+    yield db
+
 
 async def init_db():
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    await ensure_db_connected()

@@ -1,78 +1,70 @@
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
-from typing import Optional, List
-from app.db.models import Customer, Appointment, CallLog, CompanyInfo
+from typing import Any
+
 
 # Customer operations
-async def get_customer_by_phone(db: AsyncSession, phone: str) -> Optional[Customer]:
-    result = await db.execute(select(Customer).where(Customer.phone == phone))
-    return result.scalar_one_or_none()
+async def get_customer_by_phone(db, phone: str) -> Any | None:
+    return await db.customer.find_unique(where={"phone": phone})
 
-async def create_customer(db: AsyncSession, name: str, phone: str, email: Optional[str] = None) -> Customer:
-    customer = Customer(name=name, phone=phone, email=email)
-    db.add(customer)
-    await db.commit()
-    await db.refresh(customer)
-    return customer
 
-async def update_customer(db: AsyncSession, customer_id: int, **kwargs) -> Optional[Customer]:
-    await db.execute(
-        update(Customer).where(Customer.id == customer_id).values(**kwargs)
-    )
-    await db.commit()
-    result = await db.execute(select(Customer).where(Customer.id == customer_id))
-    return result.scalar_one_or_none()
+async def create_customer(db, name: str, phone: str, email: str | None = None) -> Any:
+    data = {"name": name, "phone": phone}
+    if email:
+        data["email"] = email
+    return await db.customer.create(data=data)
+
+
+async def update_customer(db, customer_id: int, **kwargs) -> Any | None:
+    if not kwargs:
+        return await db.customer.find_unique(where={"id": customer_id})
+    return await db.customer.update(where={"id": customer_id}, data=kwargs)
+
 
 # Appointment operations
-async def create_appointment(db: AsyncSession, customer_id: int, appointment_data: dict) -> Appointment:
-    appointment = Appointment(customer_id=customer_id, **appointment_data)
-    db.add(appointment)
-    await db.commit()
-    await db.refresh(appointment)
-    return appointment
+async def create_appointment(db, customer_id: int, appointment_data: dict) -> Any:
+    data = {"customer_id": customer_id, **appointment_data}
+    return await db.appointment.create(data=data)
 
-async def get_appointments_by_customer(db: AsyncSession, customer_id: int) -> List[Appointment]:
-    result = await db.execute(
-        select(Appointment).where(Appointment.customer_id == customer_id)
-    )
-    return result.scalars().all()
 
-async def update_appointment_status(db: AsyncSession, appointment_id: int, status: str) -> Optional[Appointment]:
-    await db.execute(
-        update(Appointment).where(Appointment.id == appointment_id).values(status=status)
+async def get_appointments_by_customer(db, customer_id: int) -> list[Any]:
+    return await db.appointment.find_many(where={"customer_id": customer_id})
+
+
+async def update_appointment_status(db, appointment_id: int, status: str) -> Any | None:
+    return await db.appointment.update(
+        where={"id": appointment_id}, data={"status": status}
     )
-    await db.commit()
-    result = await db.execute(select(Appointment).where(Appointment.id == appointment_id))
-    return result.scalar_one_or_none()
+
 
 # Call log operations
-async def create_call_log(db: AsyncSession, call_data: dict) -> CallLog:
-    call_log = CallLog(**call_data)
-    db.add(call_log)
-    await db.commit()
-    await db.refresh(call_log)
-    return call_log
+async def create_call_log(db, call_data: dict) -> Any:
+    existing = None
+    call_sid = call_data.get("call_sid")
+    if call_sid:
+        existing = await db.calllog.find_unique(where={"call_sid": call_sid})
+    if existing:
+        return await db.calllog.update(where={"call_sid": call_sid}, data=call_data)
+    return await db.calllog.create(data=call_data)
 
-async def update_call_log(db: AsyncSession, call_sid: str, **kwargs) -> Optional[CallLog]:
-    await db.execute(
-        update(CallLog).where(CallLog.call_sid == call_sid).values(**kwargs)
-    )
-    await db.commit()
+
+async def update_call_log(db, call_sid: str, **kwargs) -> Any | None:
+    if not kwargs:
+        return await db.calllog.find_unique(where={"call_sid": call_sid})
+    return await db.calllog.update(where={"call_sid": call_sid}, data=kwargs)
+
 
 # Company info operations
-async def get_company_info(db: AsyncSession, category: Optional[str] = None) -> List[CompanyInfo]:
-    query = select(CompanyInfo).where(CompanyInfo.is_active == True)
+async def get_company_info(db, category: str | None = None) -> list[Any]:
+    where: dict[str, Any] = {"is_active": True}
     if category:
-        query = query.where(CompanyInfo.category == category)
-    result = await db.execute(query)
-    return result.scalars().all()
+        where["category"] = category
+    return await db.companyinfo.find_many(where=where)
 
-async def search_company_info(db: AsyncSession, query_text: str) -> List[CompanyInfo]:
-    # Simple search - in production, use proper full-text search
-    result = await db.execute(
-        select(CompanyInfo).where(
-            CompanyInfo.is_active == True,
-            CompanyInfo.question.ilike(f"%{query_text}%")
-        )
+
+async def search_company_info(db, query_text: str) -> list[Any]:
+    # Keep broad and database-portable search semantics using Prisma string filters.
+    return await db.companyinfo.find_many(
+        where={
+            "is_active": True,
+            "question": {"contains": query_text, "mode": "insensitive"},
+        }
     )
-    return result.scalars().all()

@@ -1,0 +1,67 @@
+generator client {
+  provider = "prisma-client-py"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("PRISMA_DATABASE_URL")
+}
+
+model Customer {
+  id               Int           @id @default(autoincrement())
+  name             String
+  phone            String?       @unique
+  email            String?
+  preferred_contact String?      @default("phone")
+  created_at       DateTime?     @default(now())
+  updated_at       DateTime?
+  notes            String?
+  appointments     Appointment[]
+
+  @@map("customers")
+}
+
+model Appointment {
+  id               Int        @id @default(autoincrement())
+  customer_id      Int
+  appointment_type String?
+  vehicle_make     String?
+  vehicle_model    String?
+  vehicle_year     String?
+  preferred_date   String?
+  preferred_time   String?
+  status           String?    @default("scheduled")
+  google_event_id  String?
+  notes            String?
+  created_at       DateTime?  @default(now())
+  updated_at       DateTime?
+  customer         Customer   @relation(fields: [customer_id], references: [id])
+
+  @@index([customer_id])
+  @@map("appointments")
+}
+
+model CallLog {
+  id               Int       @id @default(autoincrement())
+  call_sid         String?   @unique
+  caller_number    String?
+  caller_name      String?
+  duration_seconds Int?
+  transcript       String?
+  summary          String?
+  outcome          String?
+  created_at       DateTime? @default(now())
+
+  @@map("call_logs")
+}
+
+model CompanyInfo {
+  id         Int       @id @default(autoincrement())
+  category   String?
+  question   String?
+  answer     String?
+  is_active  Boolean?  @default(true)
+  created_at DateTime? @default(now())
+
+  @@map("company_info")
+}
