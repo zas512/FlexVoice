@@ -1,0 +1,81 @@
+import time
+from typing import Any, Dict, Optional
+
+from app.config import config
+from app.db.database import AsyncSessionLocal
+
+# Field name -> (env fallback)
+_FIELDS = {
+    "agent_name": "AGENT_NAME",
+    "greeting": None,
+    "company_name": "COMPANY_NAME",
+    "company_hours": "COMPANY_HOURS",
+    "company_address": "COMPANY_ADDRESS",
+    "company_phone": "COMPANY_PHONE",
+    "company_timezone": "COMPANY_TIMEZONE",
+    "elevenlabs_voice_id": "ELEVENLABS_VOICE_ID",
+    "elevenlabs_voice_name": "ELEVENLABS_VOICE_NAME",
+    "elevenlabs_model": "ELEVENLABS_MODEL",
+    "llm_model": "LLM_MODEL",
+    "agent_instructions": "AGENT_INSTRUCTIONS",
+}
+
+# Fields that are exposed/writable through the admin API.
+WRITABLE_FIELDS = set(_FIELDS.keys())
+
+
+class SettingsService:
+    """Reads the single-row AgentSettings table, merging DB values over env defaults.
+
+    Results are cached briefly so the hot voice path doesn't hit the DB on every turn;
+    updates invalidate the cache immediately.
+    """
+
+    def __init__(self, cache_ttl_seconds: float = 5.0):
+        self._cache: Optional[Dict[str, Any]] = None
+        self._cache_at: float = 0.0
+        self._cache_ttl = cache_ttl_seconds
+
+    async def get(self, *, force: bool = False) -> Dict[str, Any]:
+        """Return current settings as a flat dict (DB value or env fallback)."""
+        now = time.time()
+        if not force and self._cache is not None and (now - self._cache_at) < self._cache_ttl:
+            return self._cache
+
+        merged: Dict[str, Any] = {
+            field: getattr(config, _FIELDS[field]) if _FIELDS[field] else None
+            for field in _FIELDS
+        }
+        try:
+            async with AsyncSessionLocal() as db:
+                row = await db.agentsettings.find_unique(where={"id": 1})
+            if row:
+                for field in _FIELDS:
+                    value = getattr(row, field, None)
+                    if value is not None:
+                        merged[field] = value
+        except Exception:
+            # DB not reachable yet — fall back to env defaults for the running agent.
+            pass
+
+        self._cache = merged
+        self._cache_at = now
+        return merged
+
+    async def update(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Persist settings (only known fields, skipping nulls) and invalidate the cache."""
+        clean = {k: v for k, v in data.items() if k in WRITABLE_FIELDS and v is not None}
+        async with AsyncSessionLocal() as db:
+            row = await db.agentsettings.find_unique(where={"id": 1})
+            if row:
+                await db.agentsettings.update(where={"id": 1}, data=clean)
+            else:
+                await db.agentsettings.create(data={"id": 1, **clean})
+        self._cache = None
+        return await self.get(force=True)
+
+    async def invalidate(self) -> None:
+        self._cache = None
+
+
+settings_service = SettingsService()

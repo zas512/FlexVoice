@@ -65,3 +65,35 @@ model CompanyInfo {
 
   @@map("company_info")
 }
+
+model User {
+  id              Int       @id @default(autoincrement())
+  username        String    @unique
+  hashed_password String
+  full_name       String?
+  is_active       Boolean   @default(true)
+  created_at      DateTime? @default(now())
+
+  @@map("users")
+}
+
+/// Single-row table (id always 1) holding the agent configuration edited in the admin UI.
+/// Runtime reads fall back to environment defaults when a field is NULL.
+model AgentSettings {
+  id                     Int       @id @default(1)
+  agent_name             String?
+  greeting               String?
+  company_name           String?
+  company_hours          String?
+  company_address        String?
+  company_phone          String?
+  company_timezone       String?   @default("America/Chicago")
+  elevenlabs_voice_id    String?
+  elevenlabs_voice_name  String?
+  elevenlabs_model       String?   @default("eleven_flash_v2_5")
+  llm_model              String?   @default("gemini-2.5-flash")
+  agent_instructions     String?
+  updated_at             DateTime? @updatedAt
+
+  @@map("agent_settings")
+}

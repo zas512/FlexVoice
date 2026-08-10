@@ -13,19 +13,38 @@ def _required_env(name: str) -> str:
 
 
 class Config:
+    # Required core settings
     DATABASE_URL = _required_env("DATABASE_URL")
+    JWT_SECRET = _required_env("JWT_SECRET")
+
+    # Admin login (used by prisma/seed.py to seed the users table)
+    ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
+    ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
+
+    # Twilio
     TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
     TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
     TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER")
+
+    # LLM / Voice
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+    LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.5-flash")
     ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
     ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")
+    ELEVENLABS_VOICE_NAME = os.getenv("ELEVENLABS_VOICE_NAME", "Rachel")
+    ELEVENLABS_MODEL = os.getenv("ELEVENLABS_MODEL", "eleven_flash_v2_5")
     DEEPGRAM_API_KEY = os.getenv("DEEPGRAM_API_KEY")
-    GOOGLE_CALENDAR_CREDENTIALS_PATH = os.getenv(
-        "GOOGLE_CALENDAR_CREDENTIALS_PATH", "credentials.json"
-    )
+
+    # Google Calendar (service account JSON key path; empty disables calendar integration)
+    GOOGLE_SERVICE_ACCOUNT_FILE = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE")
     GOOGLE_CALENDAR_ID = os.getenv("GOOGLE_CALENDAR_ID", "primary")
+
+    # Networking
+    PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000")
+    WEB_ORIGIN = os.getenv("WEB_ORIGIN", "http://localhost:3000")
     NGROK_URL = os.getenv("NGROK_URL", "http://localhost:8000")
+
+    # App identity / customization defaults (overridden by AgentSettings in the DB when set)
     COMPANY_NAME = os.getenv(
         "COMPANY_NAME", os.getenv("DEALERSHIP_NAME", "FlexVoice Premium Systems")
     )
@@ -40,15 +59,13 @@ class Config:
     COMPANY_PHONE = os.getenv(
         "COMPANY_PHONE", os.getenv("DEALERSHIP_PHONE", "555-9000")
     )
-    DEALERSHIP_NAME = COMPANY_NAME
-    DEALERSHIP_HOURS = COMPANY_HOURS
-    DEALERSHIP_ADDRESS = COMPANY_ADDRESS
-    DEALERSHIP_PHONE = COMPANY_PHONE
+    COMPANY_TIMEZONE = os.getenv("COMPANY_TIMEZONE", "America/Chicago")
     AGENT_NAME = os.getenv("AGENT_NAME", "FlexVoice Agent")
     AGENT_INSTRUCTIONS = os.getenv("AGENT_INSTRUCTIONS")
+
+    # Infra
     REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     REDIS_PASSWORD = os.getenv("REDIS_PASSWORD")
-    JWT_SECRET = os.getenv("JWT_SECRET")
     PROMETHEUS_MULTIPROC_DIR = os.getenv("PROMETHEUS_MULTIPROC_DIR")
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
 

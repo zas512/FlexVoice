@@ -1,130 +1,164 @@
-import redis.asyncio as redis
-from typing import Optional, Dict, Any, List
 import json
-from datetime import timedelta
+from typing import Any, Dict, List, Optional
+
+import redis.asyncio as redis
+
 from app.config import config
+
+
+def _safe(default):
+    """Return a decorator that fails soft (logging) if Redis is unreachable.
+
+    The voice path must keep working when Redis is down: sessions, history, and rate
+    limiting degrade to permissive defaults rather than crashing the call.
+    """
+
+    def deco(fn):
+        async def wrapper(*args, **kwargs):
+            try:
+                return await fn(*args, **kwargs)
+            except Exception as e:
+                print(f"Redis error in {fn.__name__}: {e}")
+                return default() if callable(default) else default
+
+        return wrapper
+
+    return deco
+
 
 class RedisService:
     def __init__(self):
         self.redis_url = config.REDIS_URL or "redis://localhost:6379/0"
-        self.redis_client = None
-    
+        self.redis_client: Optional[redis.Redis] = None
+
     async def connect(self):
-        """Initialize Redis connection"""
+        """Initialize Redis connection."""
         if not self.redis_client:
             self.redis_client = redis.from_url(
                 self.redis_url,
                 encoding="utf-8",
-                decode_responses=True
+                decode_responses=True,
             )
-    
+
     async def disconnect(self):
-        """Close Redis connection"""
+        """Close Redis connection."""
         if self.redis_client:
             await self.redis_client.close()
-    
+            self.redis_client = None
+
     # Session Management
+    @_safe(lambda: False)
     async def create_session(self, call_sid: str, session_data: Dict[str, Any], ttl: int = 3600) -> bool:
-        """Create a new call session with TTL"""
         await self.connect()
-        key = f"session:{call_sid}"
-        session_json = json.dumps(session_data)
-        await self.redis_client.setex(key, ttl, session_json)
+        await self.redis_client.setex(f"session:{call_sid}", ttl, json.dumps(session_data))
         return True
-    
+
+    @_safe(lambda: None)
     async def get_session(self, call_sid: str) -> Optional[Dict[str, Any]]:
-        """Retrieve call session data"""
         await self.connect()
-        key = f"session:{call_sid}"
-        data = await self.redis_client.get(key)
+        data = await self.redis_client.get(f"session:{call_sid}")
         return json.loads(data) if data else None
-    
+
+    @_safe(lambda: False)
     async def update_session(self, call_sid: str, updates: Dict[str, Any]) -> bool:
-        """Update existing session data"""
-        await self.connect()
         session = await self.get_session(call_sid)
         if session:
             session.update(updates)
             await self.create_session(call_sid, session)
             return True
         return False
-    
+
+    @_safe(lambda: False)
     async def delete_session(self, call_sid: str) -> bool:
-        """Delete a call session"""
         await self.connect()
-        key = f"session:{call_sid}"
-        await self.redis_client.delete(key)
+        await self.redis_client.delete(f"session:{call_sid}")
         return True
-    
+
     # Conversation History
+    @_safe(lambda: False)
     async def add_conversation_message(self, call_sid: str, message: Dict[str, str]) -> bool:
-        """Add message to conversation history"""
         await self.connect()
-        key = f"conversation:{call_sid}"
-        message_json = json.dumps(message)
-        await self.redis_client.rpush(key, message_json)
-        await self.redis_client.expire(key, 3600)  # TTL 1 hour
+        await self.redis_client.rpush(f"conversation:{call_sid}", json.dumps(message))
+        await self.redis_client.expire(f"conversation:{call_sid}", 3600)
         return True
-    
+
+    @_safe(lambda: [])
     async def get_conversation_history(self, call_sid: str, last_n: int = 10) -> List[Dict[str, str]]:
-        """Get recent conversation messages"""
         await self.connect()
-        key = f"conversation:{call_sid}"
-        messages = await self.redis_client.lrange(key, -last_n, -1)
-        return [json.loads(msg) for msg in messages]
-    
+        messages = await self.redis_client.lrange(f"conversation:{call_sid}", -last_n, -1)
+        return [json.loads(m) for m in messages]
+
+    @_safe(lambda: False)
     async def clear_conversation(self, call_sid: str) -> bool:
-        """Clear conversation history"""
         await self.connect()
-        key = f"conversation:{call_sid}"
-        await self.redis_client.delete(key)
+        await self.redis_client.delete(f"conversation:{call_sid}")
         return True
-    
+
     # Rate Limiting
-    async def check_rate_limit(self, phone_number: str, max_calls: int = 10, window: int = 3600) -> bool:
-        """Check if caller has exceeded rate limit"""
+    @_safe(lambda: True)
+    async def check_rate_limit(self, client_id: str, max_calls: int = 20, window: int = 3600) -> bool:
+        """Fail-open: if Redis is down we allow the call rather than dropping it."""
+        if not client_id:
+            return True
         await self.connect()
-        key = f"ratelimit:{phone_number}"
+        key = f"ratelimit:{client_id}"
         current = await self.redis_client.get(key)
-        
+
         if current and int(current) >= max_calls:
             return False
-        
+
         pipe = self.redis_client.pipeline()
         pipe.incr(key)
         pipe.expire(key, window)
         await pipe.execute()
         return True
-    
-    # Caching
-    async def cache_dealership_info(self, key: str, data: Dict[str, Any], ttl: int = 3600) -> bool:
-        """Cache dealership information"""
+
+    # Audio cache (served to Twilio via GET /audio/{token})
+    @_safe(lambda: False)
+    async def store_audio(self, token: str, audio_bytes: bytes, ttl: int = 120) -> bool:
         await self.connect()
-        cache_key = f"dealership:{key}"
-        await self.redis_client.setex(cache_key, ttl, json.dumps(data))
+        await self.redis_client.setex(f"audio:{token}", ttl, audio_bytes)
         return True
-    
-    async def get_cached_dealership_info(self, key: str) -> Optional[Dict[str, Any]]:
-        """Get cached dealership information"""
+
+    @_safe(lambda: None)
+    async def get_audio(self, token: str) -> Optional[bytes]:
         await self.connect()
-        cache_key = f"dealership:{key}"
-        data = await self.redis_client.get(cache_key)
+        data = await self.redis_client.get(f"audio:{token}")
+        return data if isinstance(data, bytes) else None
+
+    # Pending tool actions (confirmation flow)
+    @_safe(lambda: False)
+    async def set_pending_action(self, call_sid: str, action: Dict[str, Any], ttl: int = 300) -> bool:
+        await self.connect()
+        await self.redis_client.setex(f"pending_action:{call_sid}", ttl, json.dumps(action))
+        return True
+
+    @_safe(lambda: None)
+    async def get_pending_action(self, call_sid: str) -> Optional[Dict[str, Any]]:
+        await self.connect()
+        data = await self.redis_client.get(f"pending_action:{call_sid}")
         return json.loads(data) if data else None
-    
+
+    @_safe(lambda: False)
+    async def clear_pending_action(self, call_sid: str) -> bool:
+        await self.connect()
+        await self.redis_client.delete(f"pending_action:{call_sid}")
+        return True
+
     # Active Calls Tracking
+    @_safe(lambda: False)
     async def track_active_call(self, call_sid: str) -> bool:
-        """Add call to active calls set"""
         await self.connect()
         await self.redis_client.sadd("active_calls", call_sid)
         return True
-    
+
+    @_safe(lambda: False)
     async def untrack_active_call(self, call_sid: str) -> bool:
-        """Remove call from active calls set"""
         await self.connect()
         await self.redis_client.srem("active_calls", call_sid)
         return True
-    
+
+    @_safe(lambda: 0)
     async def get_active_call_count(self) -> int:
-        """Get number of active calls"""
         await self.connect()
         return await self.redis_client.scard("active_calls")

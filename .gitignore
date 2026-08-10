@@ -8,5 +8,25 @@ wheels/
 
 # Virtual environments
 .venv
-.env
 .pytest_cache
+
+# Environment & secrets
+.env
+.env.local
+*.pem
+
+# Google credentials / OAuth tokens (never commit these)
+credentials.json
+token.pickle
+service_account.json
+
+# Application runtime artifacts
+logs/
+*.log
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+web/node_modules/
+web/.next/

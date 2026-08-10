@@ -45,4 +45,5 @@ async def get_db():
 
 
 async def init_db():
+    """Ensure the database client is connected (schema is managed via `prisma migrate`)."""
     await ensure_db_connected()

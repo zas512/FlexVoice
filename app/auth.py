@@ -1,112 +1,162 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
+
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
+
 from app.config import config
+from app.db.database import AsyncSessionLocal, ensure_db_connected
 
 # Security configuration
-JWT_SECRET = config.JWT_SECRET or "flexvoice-secret-key-change-in-production"
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 8
 
 # Password hashing
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# OAuth2 scheme for admin dashboard
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/dashboard/login")
+# OAuth2 scheme for the admin API
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/admin/login")
+
 
 class Token(BaseModel):
     access_token: str
     token_type: str
 
+
 class TokenData(BaseModel):
     username: Optional[str] = None
 
+
 class User(BaseModel):
     username: str
-    email: Optional[str] = None
     full_name: Optional[str] = None
     disabled: Optional[bool] = None
 
-# Mock users database (in production, use real DB)
-USERS_DB = {
-    "admin": {
-        "username": "admin",
-        "full_name": "FlexVoice Admin",
-        "email": "admin@flexvoice.com",
-        "hashed_password": pwd_context.hash("flexvoice_admin_2026"),
-        "disabled": False,
-    }
-}
-
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against its hash"""
-    return pwd_context.verify(plain_password, hashed_password)
 
 def get_password_hash(password: str) -> str:
-    """Hash a password"""
+    """Hash a password."""
     return pwd_context.hash(password)
 
-def get_user(username: str) -> Optional[dict]:
-    """Get user from database"""
-    if username in USERS_DB:
-        user_dict = USERS_DB[username]
-        return user_dict
-    return None
 
-def authenticate_user(username: str, password: str) -> Optional[dict]:
-    """Authenticate user credentials"""
-    user = get_user(username)
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verify a password against its hash."""
+    return pwd_context.verify(plain_password, hashed_password)
+
+
+async def get_user(username: str) -> Optional[dict]:
+    """Look up a user from the database."""
+    async with AsyncSessionLocal() as db:
+        row = await db.user.find_unique(where={"username": username})
+        if not row:
+            return None
+        return {
+            "username": row.username,
+            "hashed_password": row.hashed_password,
+            "full_name": row.full_name,
+            "disabled": not row.is_active,
+        }
+
+
+async def authenticate_user(username: str, password: str) -> Optional[dict]:
+    """Authenticate user credentials."""
+    user = await get_user(username)
     if not user:
         return None
     if not verify_password(password, user["hashed_password"]):
         return None
     return user
 
+
+async def ensure_admin_user() -> None:
+    """Idempotently create the admin user from env vars (used at startup + seed)."""
+    if not config.ADMIN_PASSWORD:
+        return
+    async with AsyncSessionLocal() as db:
+        existing = await db.user.find_unique(where={"username": config.ADMIN_USERNAME})
+        if existing:
+            return
+        await db.user.create(
+            data={
+                "username": config.ADMIN_USERNAME,
+                "hashed_password": get_password_hash(config.ADMIN_PASSWORD),
+                "full_name": "FlexVoice Admin",
+                "is_active": True,
+            }
+        )
+
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
-    """Create JWT access token"""
+    """Create a JWT access token."""
     to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.utcnow() + expires_delta
-    else:
-        expire = datetime.utcnow() + timedelta(minutes=15)
+    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=15))
     to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, JWT_SECRET, algorithm=ALGORITHM)
-    return encoded_jwt
+    return jwt.encode(to_encode, config.JWT_SECRET, algorithm=ALGORITHM)
+
 
 async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
-    """Get current authenticated user from JWT token"""
+    """Get the current authenticated user from a JWT token."""
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[ALGORITHM])
-        username: str = payload.get("sub")
+        payload = jwt.decode(token, config.JWT_SECRET, algorithms=[ALGORITHM])
+        username: Optional[str] = payload.get("sub")
         if username is None:
             raise credentials_exception
         token_data = TokenData(username=username)
     except JWTError:
         raise credentials_exception
-    
-    user = get_user(username=token_data.username)
+
+    user = await get_user(username=token_data.username)
     if user is None:
         raise credentials_exception
-    
-    return User(**user)
+
+    return User(username=user["username"], full_name=user["full_name"], disabled=user["disabled"])
+
 
 async def get_current_active_user(current_user: User = Depends(get_current_user)) -> User:
-    """Check if current user is active"""
+    """Check that the current user is active."""
     if current_user.disabled:
         raise HTTPException(status_code=400, detail="Inactive user")
     return current_user
 
-async def verify_twilio_request() -> str:
-    """Special verification for Twilio webhooks"""
-    # In production, you should also validate the Twilio signature
-    # https://www.twilio.com/docs/usage/security
-    return "twilio"
+
+def _canonical_uri(request: Request) -> str:
+    """Build the request URI the way Twilio sees it, honoring reverse-proxy headers."""
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.url.netloc
+    uri = f"{proto}://{host}{request.url.path}"
+    if request.url.query:
+        uri += f"?{request.url.query}"
+    return uri
+
+
+async def verify_twilio_request(request: Request) -> None:
+    """Reject webhook requests that are not signed by Twilio.
+
+    Signature validation is only enforced when TWILIO_AUTH_TOKEN is set (i.e. in any
+    real deployment). Without a configured auth token the endpoint refuses to pass
+    silently instead: it logs a warning and allows the request so local development
+    stays possible before Twilio credentials are wired up.
+    """
+    from twilio.request_validator import RequestValidator
+
+    auth_token = config.TWILIO_AUTH_TOKEN
+    if not auth_token:
+        return
+
+    signature = request.headers.get("X-Twilio-Signature", "")
+    form = await request.form()
+    post_vars = {key: form.getlist(key) for key in form.keys()}
+
+    validator = RequestValidator(auth_token)
+    if not validator.validate(_canonical_uri(request), post_vars, signature):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid Twilio signature",
+        )

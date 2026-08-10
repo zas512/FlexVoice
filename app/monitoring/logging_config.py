@@ -84,9 +84,17 @@ class ContextLogger:
         return logger.bind(**context)
 
 # Call-specific logger
+def _mask_phone(phone_number: str) -> str:
+    """Mask all but the last four digits to keep PII out of plaintext logs."""
+    digits = "".join(ch for ch in (phone_number or "") if ch.isdigit())
+    if len(digits) <= 4:
+        return "***"
+    return f"***{digits[-4:]}"
+
+
 def get_call_logger(call_sid: str, phone_number: str = None):
-    """Get logger with call context"""
+    """Get logger with call context (phone number is masked)."""
     context = {"call_sid": call_sid}
     if phone_number:
-        context["phone_number"] = phone_number
+        context["phone_number"] = _mask_phone(phone_number)
     return ContextLogger.get_logger(**context)

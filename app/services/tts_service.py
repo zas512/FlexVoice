@@ -1,50 +1,75 @@
-from elevenlabs import ElevenLabs, play, stream
+import asyncio
+from typing import Any, Optional
+
 from app.config import config
-import io
-import base64
+from app.services.settings_service import settings_service
+
 
 class ElevenLabsTTS:
+    """ElevenLabs text-to-speech using the live AgentSettings voice.
+
+    The client is created lazily (so the app boots without an API key), synthesis runs in
+    a thread (the SDK is synchronous), and output is mp3 — the format Twilio <Play> accepts.
+    """
+
     def __init__(self):
-        self.client = ElevenLabs(api_key=config.ELEVENLABS_API_KEY)
-        self.voice_id = config.ELEVENLABS_VOICE_ID
-    
-    async def text_to_speech(self, text: str) -> bytes:
-        """Convert text to speech and return audio bytes"""
-        try:
-            audio = self.client.text_to_speech.convert(
-                voice_id=self.voice_id,
+        self._client: Any = None
+        self._output_format = "mp3_44100"
+
+    def _get_client(self):
+        if self._client is None:
+            if not config.ELEVENLABS_API_KEY:
+                raise RuntimeError("ELEVENLABS_API_KEY is not configured")
+            from elevenlabs import ElevenLabs
+
+            self._client = ElevenLabs(api_key=config.ELEVENLABS_API_KEY)
+        return self._client
+
+    async def text_to_speech(
+        self,
+        text: str,
+        voice_id: Optional[str] = None,
+        model_id: Optional[str] = None,
+    ) -> bytes:
+        """Convert text to speech and return audio bytes (mp3)."""
+        settings = await settings_service.get()
+        voice = voice_id or settings["elevenlabs_voice_id"] or config.ELEVENLABS_VOICE_ID
+        model = model_id or settings["elevenlabs_model"] or config.ELEVENLABS_MODEL
+
+        def _synthesize() -> bytes:
+            client = self._get_client()
+            audio = client.text_to_speech.convert(
+                voice_id=voice,
                 text=text,
-                model_id="eleven_flash_v2_5",  # Fast and cost-effective
-                output_format="ulaw_8000",  # Twilio compatible format
-                optimize_streaming_latency="3",
+                model_id=model,
+                output_format=self._output_format,
             )
-            
-            # Convert generator to bytes
-            audio_bytes = b''
-            for chunk in audio:
-                if isinstance(chunk, bytes):
-                    audio_bytes += chunk
-                    
-            return audio_bytes
-            
+            return b"".join(chunk for chunk in audio if isinstance(chunk, bytes))
+
+        try:
+            return await asyncio.to_thread(_synthesize)
         except Exception as e:
             print(f"ElevenLabs TTS Error: {e}")
-            return b''
-    
+            return b""
+
     async def text_to_speech_stream(self, text: str):
-        """Stream audio chunks for real-time playback"""
-        try:
-            audio_stream = self.client.text_to_speech.convert(
-                voice_id=self.voice_id,
+        """Stream audio chunks for real-time playback (used by future streaming paths)."""
+        settings = await settings_service.get()
+        voice = settings["elevenlabs_voice_id"] or config.ELEVENLABS_VOICE_ID
+        model = settings["elevenlabs_model"] or config.ELEVENLABS_MODEL
+
+        def _stream():
+            client = self._get_client()
+            return client.text_to_speech.convert(
+                voice_id=voice,
                 text=text,
-                model_id="eleven_flash_v2_5",
-                output_format="ulaw_8000",
-                optimize_streaming_latency="3",
+                model_id=model,
+                output_format=self._output_format,
             )
-            
-            for chunk in audio_stream:
+
+        try:
+            for chunk in await asyncio.to_thread(_stream):
                 yield chunk
-                
         except Exception as e:
             print(f"ElevenLabs TTS Stream Error: {e}")
-            yield b''
+            yield b""

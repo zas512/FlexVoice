@@ -1,0 +1,191 @@
+import asyncio
+from datetime import timedelta
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+
+from app.api.admin.analytics import AnalyticsService
+from app.api.admin.schemas import AppointmentUpdate, LoginRequest, SettingsUpdate, SynthesizeRequest
+from app.auth import (
+    Token,
+    authenticate_user,
+    create_access_token,
+    get_current_active_user,
+)
+from app.config import config
+from app.db.database import AsyncSessionLocal
+from app.services.settings_service import settings_service
+
+router = APIRouter(prefix="/api/admin", tags=["admin"])
+analytics = AnalyticsService()
+
+
+# --- Auth ----------------------------------------------------------------------
+@router.post("/login", response_model=Token)
+async def login(body: LoginRequest):
+    user = await authenticate_user(body.username, body.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    access_token = create_access_token(
+        data={"sub": user["username"]},
+        expires_delta=timedelta(minutes=60 * 8),
+    )
+    return {"access_token": access_token, "token_type": "bearer"}
+
+
+# --- Settings ------------------------------------------------------------------
+@router.get("/settings")
+async def get_settings(_: str = Depends(get_current_active_user)):
+    return await settings_service.get(force=True)
+
+
+@router.put("/settings")
+async def update_settings(
+    body: SettingsUpdate, _: str = Depends(get_current_active_user)
+):
+    data = body.model_dump(exclude_unset=True)
+    return await settings_service.update(data)
+
+
+# --- Voices --------------------------------------------------------------------
+@router.get("/voices")
+async def list_voices(_: str = Depends(get_current_active_user)):
+    """Proxy the ElevenLabs voice list (API key stays server-side)."""
+    if not config.ELEVENLABS_API_KEY:
+        return {"voices": [], "message": "ELEVENLABS_API_KEY is not configured"}
+    try:
+        from elevenlabs import ElevenLabs
+
+        client = ElevenLabs(api_key=config.ELEVENLABS_API_KEY)
+
+        def _fetch():
+            return client.voices.get_all()
+
+        result = await asyncio.to_thread(_fetch)
+        voices = []
+        for v in result.voices:
+            voices.append(
+                {
+                    "voice_id": getattr(v, "voice_id", None),
+                    "name": getattr(v, "name", None),
+                    "labels": getattr(v, "labels", {}) or {},
+                    "preview_url": getattr(v, "preview_url", None),
+                }
+            )
+        return {"voices": voices}
+    except Exception as e:
+        print(f"Voices Error: {e}")
+        return {"voices": [], "message": f"Failed to load voices: {e}"}
+
+
+@router.post("/voices/synthesize")
+async def synthesize(
+    body: SynthesizeRequest, _: str = Depends(get_current_active_user)
+):
+    """Synthesize a short phrase with a chosen voice and return mp3 bytes."""
+    if not config.ELEVENLABS_API_KEY:
+        raise HTTPException(status_code=503, detail="ELEVENLABS_API_KEY is not configured")
+    try:
+        from elevenlabs import ElevenLabs
+
+        client = ElevenLabs(api_key=config.ELEVENLABS_API_KEY)
+        voice_id = body.voice_id or (await settings_service.get())["elevenlabs_voice_id"]
+        model_id = body.model_id or (await settings_service.get())["elevenlabs_model"]
+
+        def _synthesize() -> bytes:
+            audio = client.text_to_speech.convert(
+                voice_id=voice_id,
+                text=body.text,
+                model_id=model_id,
+                output_format="mp3_44100",
+            )
+            return b"".join(c for c in audio if isinstance(c, bytes))
+
+        mp3 = await asyncio.to_thread(_synthesize)
+        if not mp3:
+            raise HTTPException(status_code=502, detail="Synthesis returned empty audio")
+        return Response(content=mp3, media_type="audio/mpeg")
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Synthesize Error: {e}")
+        raise HTTPException(status_code=502, detail=f"Synthesis failed: {e}")
+
+
+# --- Dashboard / analytics -----------------------------------------------------
+@router.get("/stats")
+async def get_stats(_: str = Depends(get_current_active_user)):
+    return await analytics.get_dashboard_stats()
+
+
+@router.get("/calls")
+async def get_calls(
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    _: str = Depends(get_current_active_user),
+):
+    return await analytics.get_call_history(date_from, date_to)
+
+
+@router.get("/analytics/calls")
+async def get_call_analytics(
+    period: str = "24h", _: str = Depends(get_current_active_user)
+):
+    return await analytics.get_call_analytics(period)
+
+
+@router.get("/analytics/appointments")
+async def get_appointment_analytics(_: str = Depends(get_current_active_user)):
+    return await analytics.get_appointment_analytics()
+
+
+@router.get("/analytics/performance")
+async def get_performance_metrics(_: str = Depends(get_current_active_user)):
+    return await analytics.get_performance_metrics()
+
+
+# --- Appointments --------------------------------------------------------------
+@router.get("/appointments")
+async def list_appointments(
+    status: Optional[str] = None, _: str = Depends(get_current_active_user)
+):
+    from app.db.crud import list_appointments
+
+    async with AsyncSessionLocal() as db:
+        rows = await list_appointments(db, status=status)
+    return [
+        {
+            "id": a.id,
+            "appointment_type": a.appointment_type,
+            "vehicle_make": a.vehicle_make,
+            "vehicle_model": a.vehicle_model,
+            "vehicle_year": a.vehicle_year,
+            "preferred_date": a.preferred_date,
+            "preferred_time": a.preferred_time,
+            "status": a.status,
+            "google_event_id": a.google_event_id,
+            "created_at": a.created_at.isoformat() if a.created_at else None,
+            "customer": {
+                "name": a.customer.name if a.customer else None,
+                "phone": a.customer.phone if a.customer else None,
+                "email": a.customer.email if a.customer else None,
+            }
+            if a.customer
+            else None,
+        }
+        for a in rows
+    ]
+
+
+@router.patch("/appointments/{appointment_id}")
+async def update_appointment(
+    appointment_id: int, body: AppointmentUpdate, _: str = Depends(get_current_active_user)
+):
+    from app.db.crud import update_appointment_status
+
+    async with AsyncSessionLocal() as db:
+        row = await update_appointment_status(db, appointment_id, body.status)
+    if not row:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+    return {"id": row.id, "status": row.status}

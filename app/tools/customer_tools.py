@@ -1,13 +1,27 @@
-from typing import Dict, Any
+import re
+from typing import Dict, Any, Optional
+
 from app.db.crud import get_customer_by_phone, create_customer, update_customer
 from app.db.database import AsyncSessionLocal
+from app.monitoring.metrics import customers_created
+
+
+def _clean_phone(phone: str) -> str:
+    return re.sub(r"[^\d+]", "", phone or "")[:20]
+
 
 async def save_customer_data(name: str, phone: str, email: str = None) -> Dict[str, Any]:
-    """Save or update customer data"""
+    """Save or update customer data (writes are always confirmed by the caller first)."""
+    name = (name or "").strip()[:120]
+    phone = _clean_phone(phone)
+    if not name or not phone:
+        return {"success": False, "message": "I need both a name and phone number."}
+    if email:
+        email = (email or "").strip()[:200]
+
     try:
         async with AsyncSessionLocal() as db:
             customer = await get_customer_by_phone(db, phone)
-            
             if customer:
                 update_data = {"name": name}
                 if email:
@@ -16,18 +30,33 @@ async def save_customer_data(name: str, phone: str, email: str = None) -> Dict[s
                 return {"success": True, "message": "Customer information updated."}
             else:
                 await create_customer(db, name=name, phone=phone, email=email)
+                customers_created.inc()
                 return {"success": True, "message": "New customer created."}
-                
     except Exception as e:
         print(f"Customer Save Error: {e}")
         return {"success": False, "message": "Unable to save customer data."}
 
-async def get_customer_info(phone: str) -> Dict[str, Any]:
-    """Look up customer by phone number"""
+
+async def get_customer_info(phone: str, caller_number: Optional[str] = None) -> Dict[str, Any]:
+    """Look up a customer by phone number.
+
+    Privacy guard: only returns a record whose phone matches the caller's own number
+    (Twilio `From`). Asking for anyone else's details is refused.
+    """
+    phone = _clean_phone(phone)
+    caller_number = _clean_phone(caller_number or "")
+
+    if not phone:
+        return {"success": False, "message": "I need a phone number to look up."}
+    if caller_number and phone != caller_number:
+        return {
+            "success": False,
+            "message": "I can only share details for the number you're calling from. For other records, please contact us directly.",
+        }
+
     try:
         async with AsyncSessionLocal() as db:
             customer = await get_customer_by_phone(db, phone)
-            
             if customer:
                 return {
                     "success": True,
@@ -35,11 +64,9 @@ async def get_customer_info(phone: str) -> Dict[str, Any]:
                         "name": customer.name,
                         "phone": customer.phone,
                         "email": customer.email,
-                        "notes": customer.notes
-                    }
+                        "notes": customer.notes,
+                    },
                 }
-            else:
-                return {"success": False, "message": "No customer found with that phone number."}
-                
+            return {"success": False, "message": "No customer found with that phone number."}
     except Exception as e:
         return {"success": False, "message": "Error looking up customer."}

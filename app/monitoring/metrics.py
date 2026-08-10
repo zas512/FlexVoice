@@ -67,29 +67,11 @@ active_connections = Gauge(
     'Number of active connections'
 )
 
-redis_operations = Counter(
-    'flexvoice_redis_operations_total',
-    'Total Redis operations',
-    ['operation']  # read, write, delete
-)
-
-database_operations = Counter(
-    'flexvoice_database_operations_total',
-    'Total database operations',
-    ['operation']  # select, insert, update, delete
-)
-
 # Error metrics
 error_counter = Counter(
     'flexvoice_errors_total',
     'Total number of errors',
     ['endpoint', 'error_type']
-)
-
-circuit_breaker_trips = Counter(
-    'flexvoice_circuit_breaker_trips_total',
-    'Number of circuit breaker trips',
-    ['service']
 )
 
 # Service health
