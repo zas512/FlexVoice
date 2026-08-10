@@ -1,0 +1,10 @@
+# .dockerignore for the web image — keep build context small and secrets out.
+node_modules
+.next
+out
+build
+*.tsbuildinfo
+.git
+.env*.local
+Dockerfile
+.dockerignore

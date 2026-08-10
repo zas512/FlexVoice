@@ -65,12 +65,19 @@ async def list_voices(_: str = Depends(get_current_active_user)):
         result = await asyncio.to_thread(_fetch)
         voices = []
         for v in result.voices:
+            settings = getattr(v, "settings", None)
             voices.append(
                 {
                     "voice_id": getattr(v, "voice_id", None),
                     "name": getattr(v, "name", None),
                     "labels": getattr(v, "labels", {}) or {},
                     "preview_url": getattr(v, "preview_url", None),
+                    "settings": {
+                        "stability": getattr(settings, "stability", None),
+                        "similarity_boost": getattr(settings, "similarity_boost", None),
+                    }
+                    if settings
+                    else None,
                 }
             )
         return {"voices": voices}
@@ -94,12 +101,19 @@ async def synthesize(
         model_id = body.model_id or (await settings_service.get())["elevenlabs_model"]
 
         def _synthesize() -> bytes:
-            audio = client.text_to_speech.convert(
-                voice_id=voice_id,
-                text=body.text,
-                model_id=model_id,
-                output_format="mp3_44100",
-            )
+            kwargs = {
+                "voice_id": voice_id,
+                "text": body.text,
+                "model_id": model_id,
+                "output_format": "mp3_44100",
+            }
+            if body.stability is not None or body.similarity_boost is not None:
+                from elevenlabs import VoiceSettings
+
+                kwargs["voice_settings"] = VoiceSettings(
+                    stability=body.stability, similarity_boost=body.similarity_boost
+                )
+            audio = client.text_to_speech.convert(**kwargs)
             return b"".join(c for c in audio if isinstance(c, bytes))
 
         mp3 = await asyncio.to_thread(_synthesize)

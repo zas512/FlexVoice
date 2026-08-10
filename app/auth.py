@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+import bcrypt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
-from passlib.context import CryptContext
 from pydantic import BaseModel
 
 from app.config import config
@@ -13,9 +13,6 @@ from app.db.database import AsyncSessionLocal, ensure_db_connected
 # Security configuration
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 8
-
-# Password hashing
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 # OAuth2 scheme for the admin API
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/admin/login")
@@ -37,13 +34,16 @@ class User(BaseModel):
 
 
 def get_password_hash(password: str) -> str:
-    """Hash a password."""
-    return pwd_context.hash(password)
+    """Hash a password (bcrypt, 72-byte truncation handled by the library)."""
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a password against its hash."""
-    return pwd_context.verify(plain_password, hashed_password)
+    try:
+        return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+    except ValueError:
+        return False
 
 
 async def get_user(username: str) -> Optional[dict]:
@@ -153,6 +153,7 @@ async def verify_twilio_request(request: Request) -> None:
     signature = request.headers.get("X-Twilio-Signature", "")
     form = await request.form()
     post_vars = {key: form.getlist(key) for key in form.keys()}
+    print(f"[twilio-debug] post_vars={post_vars} sig={signature!r}")
 
     validator = RequestValidator(auth_token)
     if not validator.validate(_canonical_uri(request), post_vars, signature):

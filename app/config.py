@@ -2,7 +2,10 @@ import os
 
 from dotenv import load_dotenv
 
-load_dotenv()
+# .env is the source of truth for local config. load_dotenv(override=True) so
+# stale ambient environment variables (e.g. an old REDIS_URL/DATABASE_URL set at
+# the OS level) can never silently shadow the documented .env values.
+load_dotenv(override=True)
 
 
 def _required_env(name: str) -> str:

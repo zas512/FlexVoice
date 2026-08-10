@@ -1,0 +1,20 @@
+# Secrets must never be baked into images; compose injects them at runtime.
+.env
+.env.local
+credentials.json
+service_account.json
+*.pem
+token.pickle
+
+# Local/dev artifacts
+.git
+.venv
+venv
+__pycache__
+*.pyc
+node_modules
+.next
+web/node_modules
+web/.next
+logs
+*.log

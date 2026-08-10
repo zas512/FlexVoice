@@ -19,6 +19,8 @@ class SettingsUpdate(BaseModel):
     elevenlabs_voice_id: Optional[str] = Field(default=None, max_length=100)
     elevenlabs_voice_name: Optional[str] = Field(default=None, max_length=120)
     elevenlabs_model: Optional[str] = Field(default=None, max_length=80)
+    elevenlabs_stability: Optional[float] = Field(default=None, ge=0, le=1)
+    elevenlabs_similarity: Optional[float] = Field(default=None, ge=0, le=1)
     llm_model: Optional[str] = Field(default=None, max_length=80)
     agent_instructions: Optional[str] = Field(default=None, max_length=8000)
 
@@ -27,6 +29,8 @@ class SynthesizeRequest(BaseModel):
     text: str = Field(default="Hi, thanks for calling! How can I help you?", max_length=500)
     voice_id: Optional[str] = Field(default=None, max_length=100)
     model_id: Optional[str] = Field(default=None, max_length=80)
+    stability: Optional[float] = Field(default=None, ge=0, le=1)
+    similarity_boost: Optional[float] = Field(default=None, ge=0, le=1)
 
 
 class AppointmentUpdate(BaseModel):

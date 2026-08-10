@@ -16,6 +16,8 @@ _FIELDS = {
     "elevenlabs_voice_id": "ELEVENLABS_VOICE_ID",
     "elevenlabs_voice_name": "ELEVENLABS_VOICE_NAME",
     "elevenlabs_model": "ELEVENLABS_MODEL",
+    "elevenlabs_stability": None,
+    "elevenlabs_similarity": None,
     "llm_model": "LLM_MODEL",
     "agent_instructions": "AGENT_INSTRUCTIONS",
 }

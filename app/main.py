@@ -30,7 +30,6 @@ async def lifespan(app: FastAPI):
     logger.info("Starting FlexVoice Voice Agent...")
     await init_db()
     await redis_service.connect()
-    setup_metrics(app)
     try:
         await ensure_admin_user()
     except Exception as e:  # DB may be mid-migration on first boot
@@ -50,6 +49,10 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan,
 )
+
+# Instrumentation adds middleware + the /metrics route, so it must run at import
+# time (before the app starts serving), not in the lifespan.
+setup_metrics(app)
 
 app.add_middleware(LoggingMiddleware)
 app.add_middleware(MetricsMiddleware)

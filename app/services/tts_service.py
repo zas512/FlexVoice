@@ -35,15 +35,25 @@ class ElevenLabsTTS:
         settings = await settings_service.get()
         voice = voice_id or settings["elevenlabs_voice_id"] or config.ELEVENLABS_VOICE_ID
         model = model_id or settings["elevenlabs_model"] or config.ELEVENLABS_MODEL
+        stability = settings.get("elevenlabs_stability")
+        similarity = settings.get("elevenlabs_similarity")
 
         def _synthesize() -> bytes:
             client = self._get_client()
-            audio = client.text_to_speech.convert(
-                voice_id=voice,
-                text=text,
-                model_id=model,
-                output_format=self._output_format,
-            )
+            kwargs = {
+                "voice_id": voice,
+                "text": text,
+                "model_id": model,
+                "output_format": self._output_format,
+            }
+            # Persisted voice params (stability / similarity) applied when set.
+            if stability is not None or similarity is not None:
+                from elevenlabs import VoiceSettings
+
+                kwargs["voice_settings"] = VoiceSettings(
+                    stability=stability, similarity_boost=similarity
+                )
+            audio = client.text_to_speech.convert(**kwargs)
             return b"".join(chunk for chunk in audio if isinstance(chunk, bytes))
 
         try:

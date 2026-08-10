@@ -71,6 +71,8 @@ class AnalyticsService:
                 "caller_number": c.caller_number,
                 "duration": c.duration_seconds,
                 "outcome": c.outcome,
+                "transcript": c.transcript,
+                "summary": c.summary,
                 "created_at": c.created_at.isoformat() if c.created_at else None,
             }
             for c in calls

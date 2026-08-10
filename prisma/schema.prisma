@@ -91,6 +91,8 @@ model AgentSettings {
   elevenlabs_voice_id    String?
   elevenlabs_voice_name  String?
   elevenlabs_model       String?   @default("eleven_flash_v2_5")
+  elevenlabs_stability   Float?
+  elevenlabs_similarity  Float?
   llm_model              String?   @default("gemini-2.5-flash")
   agent_instructions     String?
   updated_at             DateTime? @updatedAt
