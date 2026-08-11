@@ -20,9 +20,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    volumes:
-      - ./credentials.json:/app/credentials.json:ro
-      - ./service_account.json:/app/service_account.json:ro
+    # NOTE: Google Calendar uses service-account auth. To enable it, bind-mount your
+    # service account JSON (e.g. ./service_account.json:/app/service_account.json:ro)
+    # and set GOOGLE_SERVICE_ACCOUNT_FILE in .env. The app boots fine without it.
     networks:
       - flexvoice_network
     restart: unless-stopped

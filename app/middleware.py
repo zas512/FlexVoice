@@ -1,7 +1,7 @@
 import logging
 import time
 
-from fastapi import Request
+from fastapi import HTTPException, Request, status
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.monitoring.metrics import active_connections, error_counter, request_counter, request_duration
@@ -13,19 +13,18 @@ redis_service = RedisService()
 
 def _client_identifier(request: Request) -> str:
     """Prefer the Twilio caller number; otherwise the real client IP (X-Forwarded-For
-    first hop when behind a reverse proxy), falling back to the socket address."""
-    try:
-        # Read the cached form without double-consuming the body.
-        form = getattr(request, "_form", None)
-        if form is None:
-            form = None
-        from_value = request.headers.get("X-Twilio-From") or request.headers.get("From")
-        if form and "From" in form:
-            from_value = form.get("From")
-        if from_value:
-            return f"caller:{from_value}"
-    except Exception:
-        pass
+    first hop when behind a reverse proxy), falling back to the socket address.
+
+    NOTE: must only be called after the form is parsed (the route dependencies parse
+    it and cache it on request._form). Never read the body inside a middleware —
+    BaseHTTPMiddleware would consume it and the route would see an empty body.
+    """
+    form = getattr(request, "_form", None)
+    from_value = request.headers.get("X-Twilio-From")
+    if form and "From" in form:
+        from_value = form.get("From")
+    if from_value:
+        return f"caller:{from_value}"
 
     forwarded = request.headers.get("X-Forwarded-For")
     if forwarded:
@@ -35,25 +34,20 @@ def _client_identifier(request: Request) -> str:
     return "unknown"
 
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Rate limits the voice/webhook endpoints per caller (20 calls/hour)."""
+async def rate_limit(request: Request) -> None:
+    """FastAPI dependency: rate limit the voice/webhook endpoints per caller (20/hr).
 
-    async def dispatch(self, request: Request, call_next):
-        if "/voice/" in request.url.path or "/webhook/" in request.url.path:
-            try:
-                await request.form()  # ensure form is parsed for _client_identifier
-            except Exception:
-                pass
-            client_id = _client_identifier(request)
-            allowed = await redis_service.check_rate_limit(client_id, max_calls=20, window=3600)
-            if not allowed:
-                from starlette.responses import JSONResponse
-
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": "Too many requests. Please try again later."},
-                )
-        return await call_next(request)
+    Runs as a dependency (not middleware) so the form is parsed once and cached on
+    request._form — the Twilio signature check and route handlers reuse the same
+    parsed body instead of the body being consumed by a middleware.
+    """
+    client_id = _client_identifier(request)
+    allowed = await redis_service.check_rate_limit(client_id, max_calls=20, window=3600)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests. Please try again later.",
+        )
 
 
 class LoggingMiddleware(BaseHTTPMiddleware):

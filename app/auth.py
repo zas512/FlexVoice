@@ -151,12 +151,12 @@ async def verify_twilio_request(request: Request) -> None:
         return
 
     signature = request.headers.get("X-Twilio-Signature", "")
+    # Pass the parsed FormData straight to the validator — it supports .getlist()
+    # (which FormData provides), so rebuilding a plain dict here would break it.
     form = await request.form()
-    post_vars = {key: form.getlist(key) for key in form.keys()}
-    print(f"[twilio-debug] post_vars={post_vars} sig={signature!r}")
 
     validator = RequestValidator(auth_token)
-    if not validator.validate(_canonical_uri(request), post_vars, signature):
+    if not validator.validate(_canonical_uri(request), form, signature):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid Twilio signature",

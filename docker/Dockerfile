@@ -28,6 +28,10 @@ RUN uv run prisma generate
 RUN useradd -m -u 1000 flexvoice && chown -R flexvoice:flexvoice /app
 USER flexvoice
 
+# prisma generate writes the client but not the native query engine binary;
+# fetch it now into flexvoice's cache so the runtime image is self-contained.
+RUN uv run prisma py fetch
+
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD curl -fsS http://localhost:8000/health || exit 1

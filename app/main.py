@@ -12,7 +12,7 @@ from app.api.admin.router import router as admin_router
 from app.auth import ensure_admin_user, verify_twilio_request
 from app.config import config
 from app.db.database import AsyncSessionLocal, init_db
-from app.middleware import LoggingMiddleware, MetricsMiddleware, RateLimitMiddleware
+from app.middleware import LoggingMiddleware, MetricsMiddleware, rate_limit
 from app.monitoring.logging_config import get_call_logger, logger
 from app.monitoring.metrics import call_duration, calls_total, setup_metrics
 from app.services.redis_service import RedisService
@@ -56,7 +56,6 @@ setup_metrics(app)
 
 app.add_middleware(LoggingMiddleware)
 app.add_middleware(MetricsMiddleware)
-app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[config.WEB_ORIGIN],
@@ -96,7 +95,7 @@ def _error_twiml(message: str) -> str:
 
 # --- Twilio webhooks -----------------------------------------------------------
 @app.post("/voice/incoming")
-async def handle_incoming_call(request: Request, _: None = Depends(verify_twilio_request)):
+async def handle_incoming_call(request: Request, _: None = Depends(verify_twilio_request), __: None = Depends(rate_limit)):
     form = await request.form()
     call_sid = form.get("CallSid", "")
     from_number = form.get("From", "")
@@ -135,7 +134,7 @@ async def handle_incoming_call(request: Request, _: None = Depends(verify_twilio
 
 
 @app.post("/webhook/gather")
-async def handle_gather(request: Request, _: None = Depends(verify_twilio_request)):
+async def handle_gather(request: Request, _: None = Depends(verify_twilio_request), __: None = Depends(rate_limit)):
     form = await request.form()
     call_sid = form.get("CallSid", "")
     from_number = form.get("From", "")
@@ -183,7 +182,7 @@ async def handle_gather(request: Request, _: None = Depends(verify_twilio_reques
 
 
 @app.post("/webhook/status")
-async def handle_status(request: Request, _: None = Depends(verify_twilio_request)):
+async def handle_status(request: Request, _: None = Depends(verify_twilio_request), __: None = Depends(rate_limit)):
     form = await request.form()
     call_sid = form.get("CallSid")
     call_status = form.get("CallStatus")
