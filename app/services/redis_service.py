@@ -37,7 +37,7 @@ class RedisService:
             self.redis_client = redis.from_url(
                 self.redis_url,
                 encoding="utf-8",
-                decode_responses=True,
+                decode_responses=False,
             )
 
     async def disconnect(self):
@@ -138,6 +138,20 @@ class RedisService:
         await self.connect()
         data = await self.redis_client.get(f"pending_action:{call_sid}")
         return json.loads(data) if data else None
+
+    @_safe(lambda: False)
+    async def claim_pending_action(self, call_sid: str, expected: dict) -> bool:
+        """Only one callback can execute the exact draft the caller reviewed."""
+        await self.connect()
+        script = """
+        if redis.call('GET', KEYS[1]) == ARGV[1] then
+            return redis.call('DEL', KEYS[1])
+        end
+        return 0
+        """
+        return bool(await self.redis_client.eval(
+            script, 1, f"pending_action:{call_sid}", json.dumps(expected)
+        ))
 
     @_safe(lambda: False)
     async def clear_pending_action(self, call_sid: str) -> bool:

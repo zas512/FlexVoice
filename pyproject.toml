@@ -28,6 +28,7 @@ dependencies = [
     "structlog>=26.1.0",
     "twilio>=9.10.9",
     "uvicorn[standard]>=0.52.0",
+    "tzdata>=2026.6 ; sys_platform == 'win32'",
 ]
 
 [tool.uv]

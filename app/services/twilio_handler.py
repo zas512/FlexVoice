@@ -21,7 +21,7 @@ class TwilioHandler:
         resp = VoiceResponse()
         gather = Gather(
             input="speech dtmf",
-            timeout=3,
+            timeout=6,
             speech_timeout="auto",
             enhanced=True,
             speech_model="phone_call",

@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta
-from typing import Any, List, Optional
+from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.config import config
 from app.services.settings_service import settings_service
@@ -31,7 +32,8 @@ class GoogleCalendarService:
             self._service = build("calendar", "v3", credentials=credentials)
         return self._service
 
-    async def _calendar_id(self) -> str:
+    @property
+    def _calendar_id(self) -> str:
         return config.GOOGLE_CALENDAR_ID
 
     async def create_appointment(
@@ -86,33 +88,19 @@ class GoogleCalendarService:
             print(f"Google Calendar Error: {e}")
             return {"event_id": None, "status": "error", "error": str(e)}
 
-    async def check_availability(self, date: str) -> List[dict]:
-        """Check booked time slots for a given date."""
-        try:
-            service = self._get_service()
-            settings = await settings_service.get()
-            tz = settings["company_timezone"] or "America/Chicago"
-            offset = "America/Chicago" if tz == "America/Chicago" else tz
+    async def slot_is_free(self, start: datetime, end: datetime, timezone: str) -> bool:
+        tz = ZoneInfo(timezone)
+        body = {
+            "timeMin": start.replace(tzinfo=tz).isoformat(),
+            "timeMax": end.replace(tzinfo=tz).isoformat(),
+            "items": [{"id": self._calendar_id}],
+        }
 
-            start_of_day = f"{date}T08:00:00"  # naive; tz applied via timeZone below
-            end_of_day = f"{date}T19:00:00"
+        def query():
+            response = self._get_service().freebusy().query(body=body).execute()
+            calendar = response["calendars"][self._calendar_id]
+            if calendar.get("errors"):
+                raise RuntimeError("Calendar availability unavailable")
+            return not calendar["busy"]
 
-            def _list():
-                return (
-                    service.events()
-                    .list(
-                        calendarId=self._calendar_id,
-                        timeMin=f"{start_of_day}Z",
-                        timeMax=f"{end_of_day}Z",
-                        timeZone=offset,
-                        singleEvents=True,
-                        orderBy="startTime",
-                    )
-                    .execute()
-                )
-
-            result = await asyncio.to_thread(_list)
-            return result.get("items", [])
-        except Exception as e:
-            print(f"Calendar Availability Error: {e}")
-            return []
+        return await asyncio.to_thread(query)

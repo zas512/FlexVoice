@@ -1,0 +1,150 @@
+"""Booking conversations span multiple Twilio callbacks and VoiceAgent instances."""
+import copy
+import os
+import unittest
+from unittest.mock import AsyncMock, patch
+
+os.environ.setdefault("DATABASE_URL", "postgresql://localhost/flexvoice_test")
+os.environ.setdefault("JWT_SECRET", "local-booking-test-secret")
+
+from app.agent import VoiceAgent
+from app.booking_flow import booking_prompt
+from app.services.llm_service import CallerTurn, Details
+
+
+class CallMemory:
+    def __init__(self):
+        self.messages = []
+        self.draft = {}
+
+    async def get_conversation_history(self, sid, last_n):
+        return list(self.messages)
+
+    async def add_conversation_message(self, sid, message):
+        self.messages.append(message)
+
+    async def set_pending_action(self, sid, action):
+        self.draft = copy.deepcopy(action)
+        return True
+
+    async def get_pending_action(self, sid):
+        return copy.deepcopy(self.draft)
+
+    async def clear_pending_action(self, sid):
+        self.draft.clear()
+
+    async def claim_pending_action(self, sid, expected):
+        if expected != self.draft:
+            return False
+        self.draft.clear()
+        return True
+
+
+class BookingConversation(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.memory = CallMemory()
+        self.turns = self.enterContext(patch("app.agent.LLMService.interpret", new_callable=AsyncMock))
+        self.book = self.enterContext(patch("app.agent.book_appointment", new_callable=AsyncMock))
+        self.enterContext(patch("app.agent.VoiceAgent._update_call_log", new_callable=AsyncMock))
+        self.enterContext(patch("app.agent.settings_service.get", return_value={"company_timezone": "UTC"}))
+        self.enterContext(patch("app.agent.business_facts", return_value=[{"answer": "We open at nine."}]))
+
+    async def say(self, speech, intent=None, **details):
+        agent = VoiceAgent(redis_service=self.memory, call_sid="call", caller_number="+12025550123")
+        if intent:
+            self.turns.return_value = CallerTurn(intent=intent, details=Details(**details),
+                                                  fact_ids=[0] if intent == "question" else [])
+        return await agent.process_input(speech)
+
+    async def complete_draft(self):
+        return await self.say("Alex, consultation, March first at noon", "book", customer_name="Alex",
+                              appointment_type="consultation", preferred_date="2099-03-01",
+                              preferred_time="12:00")
+
+    async def test_question_correction_and_confirmation_across_callbacks(self):
+        self.assertIn("name", await self.say("Book a consultation", "book", appointment_type="consultation"))
+        self.assertIn("We open at nine.", await self.say("When do you open?", "question"))
+        self.assertIn("Should I book", await self.complete_draft())
+        response = await self.say("Yes, but at two instead", "book", preferred_time="14:00")
+        self.assertIn("02:00 PM", response)
+        self.book.assert_not_awaited()
+        self.book.return_value = {"success": True, "message": "Booked.", "appointment_id": 42}
+        self.assertIn("42", await self.say("Yes, please!"))
+        self.assertEqual(self.book.await_args.kwargs["preferred_time"], "14:00")
+        self.assertEqual(self.book.await_args.kwargs["customer_phone"], "+12025550123")
+        await self.say("Yes", "other")
+        self.book.assert_awaited_once()
+        self.assertEqual(len(self.memory.messages), 12)
+
+    async def test_unavailable_time_keeps_details_for_retry(self):
+        await self.complete_draft()
+        self.book.return_value = {"unavailable": True, "message": "Choose another time."}
+        self.assertIn("another time", await self.say("yes"))
+        self.assertNotIn("preferred_time", self.memory.draft["details"])
+        self.assertEqual(self.memory.draft["details"]["customer_name"], "Alex")
+        self.assertIn("03:00 PM", await self.say("Three instead", "book", preferred_time="15:00"))
+        await self.say("cancel")
+        self.assertFalse(self.memory.draft)
+        self.book.assert_awaited_once()
+
+    async def test_unknown_question(self):
+        self.turns.return_value = CallerTurn(intent="question", fact_ids=[99])
+        self.assertIn("don't have", await self.say("What does shipping cost?"))
+
+    async def test_invalid_dates_and_hours(self):
+        await self.complete_draft()
+        details = self.memory.draft["details"]
+        for date, time in [("2020-01-01", "12:00"), ("2099-02-30", "12:00"), ("2099-03-02", "23:30")]:
+            details.update(preferred_date=date, preferred_time=time)
+            ready, _ = booking_prompt(details, "America/Chicago", "Monday through Friday 9 AM to 6 PM")
+            self.assertFalse(ready)
+
+    async def test_signed_twilio_gather_returns_spoken_confirmation(self):
+        import httpx
+        from xml.etree import ElementTree
+        from twilio.request_validator import RequestValidator
+        from app import main
+
+        self.memory.get_session = AsyncMock(return_value={"status": "active"})
+        self.enterContext(patch.object(main, "redis_service", self.memory))
+        self.enterContext(patch.object(main.tts_service, "text_to_speech", return_value=b""))
+        self.enterContext(patch("app.middleware.redis_service.check_rate_limit", return_value=True))
+        self.enterContext(patch.object(main.config, "TWILIO_AUTH_TOKEN", "test-token"))
+        await self.complete_draft()
+        self.book.return_value = {"success": True, "message": "Booked.", "appointment_id": 72}
+        url = "http://test/webhook/gather"
+        data = {"From": "+12025550123", "CallSid": "call", "SpeechResult": "yes"}
+        signature = RequestValidator("test-token").compute_signature(url, data)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app)) as client:
+            response = await client.post(url, data=data, headers={"X-Twilio-Signature": signature})
+        self.assertEqual(response.status_code, 200)
+        gather = ElementTree.fromstring(response.content).find("Gather")
+        self.assertEqual(gather.get("action"), "/webhook/gather")
+        self.assertIn("reference is 72", gather.findtext("Say"))
+
+
+class Reservation(unittest.IsolatedAsyncioTestCase):
+    async def test_overlapping_reservation_and_adjacent_slot(self):
+        from unittest.mock import MagicMock
+        from types import SimpleNamespace
+        from app.tools import appointment_tools as tools
+
+        session = MagicMock()
+        db = session.__aenter__.return_value
+        transaction = MagicMock()
+        db.tx = MagicMock(return_value=transaction)
+        tx = transaction.__aenter__.return_value
+        row = SimpleNamespace(preferred_date="2099-03-01", preferred_time="12:00", status="scheduled")
+        tx.appointment.find_many = AsyncMock(return_value=[row])
+        tx.customer.upsert = AsyncMock(return_value=SimpleNamespace(id=8))
+        tx.appointment.create = AsyncMock(return_value=SimpleNamespace(id=9))
+        self.enterContext(patch.object(tools, "AsyncSessionLocal", return_value=session))
+        self.enterContext(patch.object(tools.settings_service, "get", return_value={"company_timezone": "UTC"}))
+        self.enterContext(patch.object(tools.config, "GOOGLE_SERVICE_ACCOUNT_FILE", None))
+        args = {"customer_name": "Alex", "customer_phone": "+12025550123", "preferred_date": "2099-03-01"}
+        conflict = await tools.book_appointment(**args, preferred_time="12:30")
+        self.assertTrue(conflict["unavailable"])
+        tx.appointment.create.assert_not_awaited()
+        result = await tools.book_appointment(**args, preferred_time="13:00")
+        self.assertEqual(result["appointment_id"], 9)
+        self.assertEqual(tx.appointment.create.await_args.kwargs["data"]["customer_id"], 8)

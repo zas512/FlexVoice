@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse, Response
 from twilio.twiml.voice_response import VoiceResponse
 
 from app.agent import VoiceAgent
+from app.booking_flow import normalized_reply
 from app.api.admin.router import router as admin_router
 from app.auth import ensure_admin_user, verify_twilio_request
 from app.config import config
@@ -81,9 +82,9 @@ async def root():
 async def _cache_audio(audio: bytes) -> str:
     """Store TTS audio in Redis under a short-lived token; return the token."""
     token = secrets.token_urlsafe(16)
-    if audio:
-        await redis_service.store_audio(token, audio, ttl=120)
-    return token
+    if await redis_service.store_audio(token, audio, ttl=120):
+        return token
+    return ""
 
 
 def _error_twiml(message: str) -> str:
@@ -115,8 +116,7 @@ async def handle_incoming_call(request: Request, _: None = Depends(verify_twilio
         greeting = await agent.get_greeting()
         audio = await tts_service.text_to_speech(greeting)
 
-        if audio:
-            token = await _cache_audio(audio)
+        if audio and (token := await _cache_audio(audio)):
             twiml = twilio_handler.create_gather_response(
                 prompt_audio_url=twilio_handler.audio_url(token)
             )
@@ -151,6 +151,8 @@ async def handle_gather(request: Request, _: None = Depends(verify_twilio_reques
         )
 
     user_input = (speech or digits or "").strip()
+    if normalized_reply(user_input) in {"goodbye", "bye", "that's all goodbye", "thank you goodbye"}:
+        return Response(content=twilio_handler.end_call("Thanks for calling. Goodbye!"), media_type="application/xml")
     if not user_input:
         twiml = twilio_handler.create_gather_response(
             prompt_text="I didn't catch that. Could you please repeat?"
@@ -166,13 +168,12 @@ async def handle_gather(request: Request, _: None = Depends(verify_twilio_reques
     except Exception as e:
         call_logger.error(f"Gather error: {e}", exc_info=True)
         return Response(
-            content=_error_twiml("I apologize for the technical difficulty. Let me transfer you."),
+            content=_error_twiml("I could not process that request. Please call back."),
             media_type="application/xml",
         )
 
     audio = await tts_service.text_to_speech(response_text)
-    if audio:
-        token = await _cache_audio(audio)
+    if audio and (token := await _cache_audio(audio)):
         twiml = twilio_handler.create_gather_response(
             prompt_audio_url=twilio_handler.audio_url(token)
         )
