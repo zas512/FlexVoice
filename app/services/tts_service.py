@@ -1,8 +1,14 @@
 import asyncio
-from typing import Any, Optional
+import logging
+from typing import Any
+
+import httpx
+from elevenlabs.core.api_error import ApiError
 
 from app.config import config
 from app.services.settings_service import settings_service
+
+logger = logging.getLogger(__name__)
 
 
 class ElevenLabsTTS:
@@ -28,12 +34,14 @@ class ElevenLabsTTS:
     async def text_to_speech(
         self,
         text: str,
-        voice_id: Optional[str] = None,
-        model_id: Optional[str] = None,
+        voice_id: str | None = None,
+        model_id: str | None = None,
     ) -> bytes:
         """Convert text to speech and return audio bytes (mp3)."""
         settings = await settings_service.get()
-        voice = voice_id or settings["elevenlabs_voice_id"] or config.ELEVENLABS_VOICE_ID
+        voice = (
+            voice_id or settings["elevenlabs_voice_id"] or config.ELEVENLABS_VOICE_ID
+        )
         model = model_id or settings["elevenlabs_model"] or config.ELEVENLABS_MODEL
         stability = settings.get("elevenlabs_stability")
         similarity = settings.get("elevenlabs_similarity")
@@ -58,8 +66,8 @@ class ElevenLabsTTS:
 
         try:
             return await asyncio.to_thread(_synthesize)
-        except Exception as e:
-            print(f"ElevenLabs TTS Error: {e}")
+        except ApiError, httpx.HTTPError:
+            logger.exception("ElevenLabs TTS failed")
             return b""
 
     async def text_to_speech_stream(self, text: str):
@@ -80,6 +88,6 @@ class ElevenLabsTTS:
         try:
             for chunk in await asyncio.to_thread(_stream):
                 yield chunk
-        except Exception as e:
-            print(f"ElevenLabs TTS Stream Error: {e}")
-            yield b""
+        except ApiError, httpx.HTTPError:
+            logger.exception("ElevenLabs TTS stream failed")
+            raise

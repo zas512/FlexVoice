@@ -9,6 +9,11 @@ os.environ.setdefault("JWT_SECRET", "local-booking-test-secret")
 
 from app.agent import VoiceAgent
 from app.booking_flow import booking_prompt
+from app.schedule import DAYS
+
+SETTINGS = {"company_timezone": "UTC", "company_hours": "Daily",
+            "weekly_hours": {d: "08:00-18:00" for d in DAYS},
+            "services": {"Consultation": 30, "Service": 60}}
 from app.services.llm_service import CallerTurn, Details
 
 
@@ -33,6 +38,11 @@ class CallMemory:
     async def clear_pending_action(self, sid):
         self.draft.clear()
 
+    async def replace_pending_action(self, sid, expected, action):
+        if self.draft != expected:
+            return False
+        return await self.set_pending_action(sid, action)
+
     async def claim_pending_action(self, sid, expected):
         if expected != self.draft:
             return False
@@ -44,9 +54,10 @@ class BookingConversation(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.memory = CallMemory()
         self.turns = self.enterContext(patch("app.agent.LLMService.interpret", new_callable=AsyncMock))
+        self.availability = self.enterContext(patch("app.agent.available_times", return_value=(True, ["3:00 PM"])))
         self.book = self.enterContext(patch("app.agent.book_appointment", new_callable=AsyncMock))
         self.enterContext(patch("app.agent.VoiceAgent._update_call_log", new_callable=AsyncMock))
-        self.enterContext(patch("app.agent.settings_service.get", return_value={"company_timezone": "UTC"}))
+        self.enterContext(patch("app.agent.settings_service.get", return_value=SETTINGS))
         self.enterContext(patch("app.agent.business_facts", return_value=[{"answer": "We open at nine."}]))
 
     async def say(self, speech, intent=None, **details):
@@ -86,6 +97,28 @@ class BookingConversation(unittest.IsolatedAsyncioTestCase):
         await self.say("cancel")
         self.assertFalse(self.memory.draft)
         self.book.assert_awaited_once()
+
+    async def test_calendar_retry_uses_same_confirmation(self):
+        await self.complete_draft()
+        self.book.side_effect = [{"message": "Please retry."},
+                                 {"success": True, "appointment_id": 12, "message": "Booked."}]
+        await self.say("yes")
+        self.assertTrue(self.memory.draft["ready"])
+        self.assertIn("12", await self.say("yes"))
+        self.assertEqual(self.book.await_args_list[0].kwargs["booking_key"],
+                         self.book.await_args_list[1].kwargs["booking_key"])
+
+    async def test_options_before_confirmation(self):
+        self.availability.return_value = (False, ["10:15 AM", "11:30 AM"])
+        response = await self.complete_draft()
+        self.assertIn("11:30 AM", response)
+        self.assertFalse(self.memory.draft["ready"])
+        self.book.assert_not_awaited()
+
+    async def test_unknown_service(self):
+        response = await self.say("Book a haircut", "book", appointment_type="haircut")
+        self.assertIn("Consultation", response)
+        self.assertFalse(self.memory.draft["ready"])
 
     async def test_unknown_question(self):
         self.turns.return_value = CallerTurn(intent="question", fact_ids=[99])
@@ -134,12 +167,14 @@ class Reservation(unittest.IsolatedAsyncioTestCase):
         transaction = MagicMock()
         db.tx = MagicMock(return_value=transaction)
         tx = transaction.__aenter__.return_value
-        row = SimpleNamespace(preferred_date="2099-03-01", preferred_time="12:00", status="scheduled")
+        row = SimpleNamespace(preferred_date="2099-03-01", preferred_time="12:00", status="scheduled", duration_minutes=60)
+        db.appointment.find_unique = AsyncMock(return_value=None)
+        tx.appointment.find_unique = AsyncMock(return_value=None)
         tx.appointment.find_many = AsyncMock(return_value=[row])
         tx.customer.upsert = AsyncMock(return_value=SimpleNamespace(id=8))
-        tx.appointment.create = AsyncMock(return_value=SimpleNamespace(id=9))
+        tx.appointment.create = AsyncMock(return_value=SimpleNamespace(id=9, preferred_date="2099-03-01", preferred_time="13:00"))
         self.enterContext(patch.object(tools, "AsyncSessionLocal", return_value=session))
-        self.enterContext(patch.object(tools.settings_service, "get", return_value={"company_timezone": "UTC"}))
+        self.enterContext(patch.object(tools.settings_service, "get", return_value=SETTINGS))
         self.enterContext(patch.object(tools.config, "GOOGLE_SERVICE_ACCOUNT_FILE", None))
         args = {"customer_name": "Alex", "customer_phone": "+12025550123", "preferred_date": "2099-03-01"}
         conflict = await tools.book_appointment(**args, preferred_time="12:30")

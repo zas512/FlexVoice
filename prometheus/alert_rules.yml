@@ -20,7 +20,7 @@ groups:
           description: "95th percentile latency is {{ $value }}s"
 
       - alert: ServiceDown
-        expr: flexvoice_service_health == 0
+        expr: flexvoice_service_health == 0 or up{job="flexvoice-app"} == 0
         for: 1m
         labels:
           severity: critical

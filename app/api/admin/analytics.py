@@ -125,10 +125,10 @@ class AnalyticsService:
         """Best-effort agent performance metrics derived from available data."""
         stats = await self.get_dashboard_stats()
         return {
-            "avg_response_time": 1.2,  # seconds (placeholder until response timing is captured)
+            "avg_response_time": None,
             "success_rate": stats["success_rate"],
-            "containment_rate": 78.3,  # placeholder
-            "customer_satisfaction": 4.2,  # placeholder
+            "containment_rate": None,
+            "customer_satisfaction": None,
         }
 
     # --- helpers ---------------------------------------------------------------

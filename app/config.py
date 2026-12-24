@@ -72,5 +72,10 @@ class Config:
     PROMETHEUS_MULTIPROC_DIR = os.getenv("PROMETHEUS_MULTIPROC_DIR")
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
 
+    @classmethod
+    def unsigned_local_calls(cls):
+        return (cls.ENVIRONMENT.lower() == "development"
+                and os.getenv("ALLOW_UNSIGNED_LOCAL_CALLS", "").lower() == "true")
+
 
 config = Config()

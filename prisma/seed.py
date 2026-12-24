@@ -68,8 +68,7 @@ async def seed_agent_settings(db) -> None:
     }
     existing = await db.agentsettings.find_unique(where={"id": 1})
     if existing:
-        await db.agentsettings.update(where={"id": 1}, data=defaults)
-        print("  = updated agent_settings (id=1)")
+        print("  = existing agent_settings (id=1)")
     else:
         await db.agentsettings.create(data={"id": 1, **defaults})
         print("  + created agent_settings (id=1)")

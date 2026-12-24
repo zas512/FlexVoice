@@ -1,6 +1,8 @@
 // TypeScript types mirroring the /api/admin response shapes.
 
 export interface Settings {
+  weekly_hours: Record<string, string>;
+  services: Record<string, number>;
   agent_name: string | null;
   greeting: string | null;
   company_name: string | null;
@@ -69,6 +71,8 @@ export interface Appointment {
   preferred_time: string | null;
   status: string | null;
   google_event_id: string | null;
+  duration_minutes: number;
+  calendar_sync: string;
   created_at: string | null;
   customer: AppointmentCustomer | null;
 }

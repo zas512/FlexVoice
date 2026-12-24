@@ -45,12 +45,14 @@ class GoogleCalendarService:
         preferred_date: str,
         preferred_time: str,
         duration_minutes: int = 60,
+        event_id: str | None = None,
+        timezone: str | None = None,
     ) -> dict:
         """Create a Google Calendar event."""
         try:
             service = self._get_service()
             settings = await settings_service.get()
-            tz = settings["company_timezone"] or "America/Chicago"
+            tz = timezone or settings["company_timezone"]
 
             date_time_str = f"{preferred_date} {preferred_time}"
             start_time = datetime.strptime(date_time_str, "%Y-%m-%d %H:%M")
@@ -75,6 +77,9 @@ class GoogleCalendarService:
                 },
             }
 
+            if event_id:
+                event["id"] = event_id
+
             def _insert():
                 return (
                     service.events()
@@ -82,13 +87,22 @@ class GoogleCalendarService:
                     .execute()
                 )
 
-            created = await asyncio.to_thread(_insert)
+            try:
+                created = await asyncio.to_thread(_insert)
+            except Exception as exc:
+                if getattr(getattr(exc, "resp", None), "status", None) != 409 or not event_id:
+                    raise
+                created = await asyncio.to_thread(lambda: service.events().get(
+                    calendarId=self._calendar_id, eventId=event_id).execute())
+                if created.get("status") == "cancelled":
+                    raise RuntimeError("Calendar event was deleted")
+
             return {"event_id": created.get("id"), "status": "created", "html_link": created.get("htmlLink")}
         except Exception as e:
             print(f"Google Calendar Error: {e}")
             return {"event_id": None, "status": "error", "error": str(e)}
 
-    async def slot_is_free(self, start: datetime, end: datetime, timezone: str) -> bool:
+    async def busy_periods(self, start: datetime, end: datetime, timezone: str):
         tz = ZoneInfo(timezone)
         body = {
             "timeMin": start.replace(tzinfo=tz).isoformat(),
@@ -101,6 +115,17 @@ class GoogleCalendarService:
             calendar = response["calendars"][self._calendar_id]
             if calendar.get("errors"):
                 raise RuntimeError("Calendar availability unavailable")
-            return not calendar["busy"]
+            return [(datetime.fromisoformat(span["start"]).astimezone(tz).replace(tzinfo=None),
+                     datetime.fromisoformat(span["end"]).astimezone(tz).replace(tzinfo=None))
+                    for span in calendar["busy"]]
 
         return await asyncio.to_thread(query)
+
+    async def remove_event(self, event_id):
+        def remove():
+            try:
+                self._get_service().events().delete(calendarId=self._calendar_id, eventId=event_id).execute()
+            except Exception as exc:
+                if getattr(getattr(exc, "resp", None), "status", None) not in {404, 410}:
+                    raise
+        await asyncio.to_thread(remove)

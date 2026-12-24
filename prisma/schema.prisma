@@ -31,6 +31,10 @@ model Appointment {
   preferred_date   String?
   preferred_time   String?
   status           String?    @default("scheduled")
+  duration_minutes Int         @default(60)
+  booking_key      String?     @unique
+  booked_timezone  String?
+  calendar_sync    String      @default("disabled")
   google_event_id  String?
   notes            String?
   created_at       DateTime?  @default(now())
@@ -84,6 +88,8 @@ model AgentSettings {
   agent_name             String?
   greeting               String?
   company_name           String?
+  weekly_hours           String?
+  services               String?
   company_hours          String?
   company_address        String?
   company_phone          String?

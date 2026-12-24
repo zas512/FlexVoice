@@ -1,4 +1,6 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from uuid import uuid4
+from app.schedule import is_open, service_for
 from typing import Any, Dict, Optional
 
 from app.booking_flow import booking_prompt, clean_phone
@@ -11,98 +13,137 @@ from app.monitoring.metrics import appointments_booked
 
 calendar_service = GoogleCalendarService()
 
-# Basic input guards (defense in depth; the LLM still drives what the caller says)
-_MAX_LEN = {
-    "customer_name": 120,
-    "vehicle_make": 60,
-    "vehicle_model": 60,
-    "vehicle_year": 4,
-    "appointment_type": 30,
-}
+async def occupied_periods(db, day):
+    days = [(day + timedelta(days=n)).isoformat() for n in (-1, 0, 1)]
+    rows = await db.appointment.find_many(where={"preferred_date": {"in": days}})
+    periods = []
+    for row in rows:
+        if row.status in {"cancelled", "canceled", "completed"} or not row.preferred_time:
+            continue
+        start = datetime.fromisoformat(f"{row.preferred_date}T{row.preferred_time}")
+        periods.append((start, start + timedelta(minutes=row.duration_minutes)))
+    return periods
 
 
-def _clip(value: str, field: str) -> str:
-    return (value or "")[: _MAX_LEN.get(field, 200)]
+def overlaps(start, duration, periods):
+    end = start + timedelta(minutes=duration)
+    return any(start < busy_end and end > busy_start for busy_start, busy_end in periods)
 
 
-async def book_appointment(
-    customer_phone: str,
-    customer_name: str,
-    appointment_type: str = "service",
-    vehicle_make: str = "",
-    vehicle_model: str = "",
-    vehicle_year: str = "",
-    preferred_date: str = "",
-    preferred_time: str = "",
-    call_sid: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Book an appointment: validate inputs, then save to the DB and Google Calendar."""
-    phone = clean_phone(customer_phone)
-    name = _clip(customer_name, "customer_name")
-    appointment_type = _clip(appointment_type, "appointment_type")
-    vehicle_make = _clip(vehicle_make, "vehicle_make")
-    vehicle_model = _clip(vehicle_model, "vehicle_model")
-    vehicle_year = _clip(vehicle_year, "vehicle_year")
+async def available_times(day_string, duration, settings, requested=None):
+    day = date.fromisoformat(day_string)
+    midnight = datetime.combine(day, time.min)
+    zone = settings["company_timezone"]
+    week = settings["weekly_hours"]
+    async with AsyncSessionLocal() as db:
+        busy = await occupied_periods(db, day)
+    if config.GOOGLE_SERVICE_ACCOUNT_FILE:
+        busy += await calendar_service.busy_periods(midnight, midnight + timedelta(days=1), zone)
 
-    settings = await settings_service.get()
-    details = dict(customer_name=name, phone=phone, appointment_type=appointment_type,
-                   preferred_date=preferred_date, preferred_time=preferred_time)
-    valid, prompt = booking_prompt(details, settings["company_timezone"], settings.get("company_hours"))
-    if not valid:
-        return {"success": False, "message": prompt}
+    def free(start):
+        return is_open(start, duration, week, zone) and not overlaps(start, duration, busy)
 
-    start = datetime.fromisoformat(f"{preferred_date}T{preferred_time}")
-    duration = timedelta(hours=1)
-    unavailable = {"success": False, "unavailable": True,
-                   "message": "That time is already booked. What other time works for you?"}
+    request_ok = requested is not None and free(datetime.fromisoformat(f"{day_string}T{requested}"))
+    alternatives = []
+    for minute in range(0, 1440, 15):
+        start = midnight + timedelta(minutes=minute)
+        if free(start):
+            alternatives.append(start.strftime("%I:%M %p").lstrip("0"))
+            if len(alternatives) == 3:
+                break
+    return request_ok, alternatives
+
+
+def receipt(row):
+    return {"success": True, "appointment_id": row.id,
+            "message": f"Appointment booked for {row.preferred_date} at {row.preferred_time}."}
+
+
+async def sync_calendar(appointment_id):
+    """A durable pending flag and stable event ID make staff retries idempotent."""
+    async with AsyncSessionLocal() as db:
+        async with db.tx(timeout=30000) as tx:
+            await tx.execute_raw("SELECT pg_advisory_xact_lock(6842272, $1::int)", appointment_id)
+            row = await tx.appointment.find_unique(where={"id": appointment_id}, include={"customer": True})
+            if not row or row.calendar_sync != "pending":
+                return
+            event_id = row.google_event_id or row.booking_key
+            if row.status == "cancelled":
+                if event_id:
+                    await calendar_service.remove_event(event_id)
+            else:
+                event = await calendar_service.create_appointment(
+                    row.customer.name, row.customer.phone, row.appointment_type, "",
+                    row.preferred_date, row.preferred_time, row.duration_minutes,
+                    event_id=event_id, timezone=row.booked_timezone)
+                if not event.get("event_id"):
+                    raise RuntimeError("Calendar sync pending")
+                event_id = event["event_id"]
+            await tx.appointment.update(where={"id": row.id},
+                                        data={"calendar_sync": "synced", "google_event_id": event_id})
+
+
+async def book_appointment(customer_phone, customer_name, appointment_type="service",
+                           vehicle_make="", vehicle_model="", vehicle_year="",
+                           preferred_date="", preferred_time="", call_sid=None, booking_key=None,
+                           reviewed_duration=None, reviewed_timezone=None):
+    booking_key = booking_key or uuid4().hex
+    unavailable = {"unavailable": True, "message": "That slot is unavailable. What other time works for you?"}
     try:
-        if config.GOOGLE_SERVICE_ACCOUNT_FILE and not await calendar_service.slot_is_free(
-            start, start + duration, settings["company_timezone"]
-        ):
-            return unavailable
+        async with AsyncSessionLocal() as db:
+            existing = await db.appointment.find_unique(where={"booking_key": booking_key})
+            if existing:
+                return receipt(existing)
+        settings = await settings_service.get()
+        service = service_for(appointment_type, settings["services"])
+        if not service:
+            return {"message": "The service list has changed. Please choose an available service.", "review": True}
+        name, duration = service
+        if ((reviewed_duration is not None and duration != reviewed_duration)
+                or (reviewed_timezone and settings["company_timezone"] != reviewed_timezone)):
+            return {"message": "The schedule changed. Please review the appointment again.", "review": True}
+        phone = clean_phone(customer_phone)
+        details = dict(customer_name=customer_name, phone=phone, appointment_type=name,
+                       preferred_date=preferred_date, preferred_time=preferred_time)
+        valid, prompt = booking_prompt(details, settings["company_timezone"], settings["company_hours"],
+                                      weekly_hours=settings["weekly_hours"], duration=duration)
+        if not valid:
+            return {"message": prompt, "review": True}
+        start = datetime.fromisoformat(f"{preferred_date}T{preferred_time}")
+        external_busy = []
+        if config.GOOGLE_SERVICE_ACCOUNT_FILE:
+            external_busy = await calendar_service.busy_periods(start, start + timedelta(minutes=duration),
+                                                                settings["company_timezone"])
         async with AsyncSessionLocal() as db:
             async with db.tx() as tx:
-                # Serialize the short reservation check and insert for the shared schedule.
                 await tx.execute_raw("SELECT pg_advisory_xact_lock(6842271)")
-                nearby = [(start + timedelta(days=n)).date().isoformat() for n in (-1, 0, 1)]
-                rows = await tx.appointment.find_many(where={"preferred_date": {"in": nearby}})
-                for row in rows:
-                    if row.status in {"cancelled", "canceled", "completed"} or not row.preferred_time:
-                        continue
-                    other = datetime.fromisoformat(f"{row.preferred_date}T{row.preferred_time}")
-                    if abs(other - start) < duration:
-                        return unavailable
-                customer = await tx.customer.upsert(
-                    where={"phone": phone},
-                    data={"create": {"phone": phone, "name": name}, "update": {}},
-                )
+                existing = await tx.appointment.find_unique(where={"booking_key": booking_key})
+                if existing:
+                    return receipt(existing)
+                busy = await occupied_periods(tx, start.date())
+                if overlaps(start, duration, external_busy + busy):
+                    return unavailable
+                customer = await tx.customer.upsert(where={"phone": phone},
+                    data={"create": {"phone": phone, "name": customer_name}, "update": {}})
                 appointment = await create_appointment(tx, customer.id, {
-                    "appointment_type": appointment_type, "vehicle_make": vehicle_make,
+                    "booking_key": booking_key, "appointment_type": name, "duration_minutes": duration,
+                    "booked_timezone": settings["company_timezone"], "vehicle_make": vehicle_make,
                     "vehicle_model": vehicle_model, "vehicle_year": vehicle_year,
-                    "preferred_date": preferred_date, "preferred_time": preferred_time,
-                    "status": "scheduled",
+                    "preferred_date": preferred_date, "preferred_time": preferred_time, "status": "scheduled",
+                    "calendar_sync": "pending" if config.GOOGLE_SERVICE_ACCOUNT_FILE else "disabled",
                 })
-    except Exception as exc:
-        print(f"Appointment reservation failed: {exc}")
-        return {"success": False, "message": "I couldn't verify and reserve that time. Please try again."}
+                if call_sid:
+                    await update_call_log(tx, call_sid, outcome="booked_appointment")
+    except Exception:
+        return {"message": "I couldn't verify the reservation. Say yes to retry the same request."}
 
-    # The database reservation is authoritative, even if an optional integration fails.
-    appointments_booked.labels(type=appointment_type).inc()
-    try:
-        async with AsyncSessionLocal() as db:
-            if call_sid:
-                await update_call_log(db, call_sid, outcome="booked_appointment")
-            if config.GOOGLE_SERVICE_ACCOUNT_FILE:
-                event = await calendar_service.create_appointment(
-                    name, phone, appointment_type, f"{vehicle_year} {vehicle_make} {vehicle_model}".strip(),
-                    preferred_date, preferred_time,
-                )
-                if event.get("event_id"):
-                    await db.appointment.update(where={"id": appointment.id}, data={"google_event_id": event["event_id"]})
-    except Exception as exc:
-        print(f"Appointment follow-up failed: {exc}")
-    return {"success": True, "appointment_id": appointment.id,
-            "message": f"Appointment booked for {preferred_date} at {preferred_time}."}
+    appointments_booked.labels(type=name).inc()
+    if config.GOOGLE_SERVICE_ACCOUNT_FILE:
+        try:
+            await sync_calendar(appointment.id)
+        except Exception:
+            pass  # Durable pending status is displayed in the staff appointments list.
+    return receipt(appointment)
 
 
 async def check_appointment_status(appointment_id: int, caller_number: Optional[str] = None) -> Dict[str, Any]:

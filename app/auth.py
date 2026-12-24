@@ -148,6 +148,8 @@ async def verify_twilio_request(request: Request) -> None:
 
     auth_token = config.TWILIO_AUTH_TOKEN
     if not auth_token:
+        if not config.unsigned_local_calls():
+            raise HTTPException(status_code=503, detail="Twilio verification is unavailable")
         return
 
     signature = request.headers.get("X-Twilio-Signature", "")

@@ -15,6 +15,7 @@ from app.auth import (
 )
 from app.config import config
 from app.db.database import AsyncSessionLocal
+from app.tools.appointment_tools import sync_calendar
 from app.services.settings_service import settings_service
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -45,7 +46,10 @@ async def update_settings(
     body: SettingsUpdate, _: str = Depends(get_current_active_user)
 ):
     data = body.model_dump(exclude_unset=True)
-    return await settings_service.update(data)
+    try:
+        return await settings_service.update(data)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
 
 
 # --- Voices --------------------------------------------------------------------
@@ -179,6 +183,8 @@ async def list_appointments(
             "preferred_time": a.preferred_time,
             "status": a.status,
             "google_event_id": a.google_event_id,
+            "duration_minutes": a.duration_minutes,
+            "calendar_sync": a.calendar_sync,
             "created_at": a.created_at.isoformat() if a.created_at else None,
             "customer": {
                 "name": a.customer.name if a.customer else None,
@@ -196,10 +202,30 @@ async def list_appointments(
 async def update_appointment(
     appointment_id: int, body: AppointmentUpdate, _: str = Depends(get_current_active_user)
 ):
-    from app.db.crud import update_appointment_status
-
     async with AsyncSessionLocal() as db:
-        row = await update_appointment_status(db, appointment_id, body.status)
-    if not row:
-        raise HTTPException(status_code=404, detail="Appointment not found")
+        async with db.tx() as tx:
+            await tx.execute_raw("SELECT pg_advisory_xact_lock(6842272, $1::int)", appointment_id)
+            row = await tx.appointment.find_unique(where={"id": appointment_id})
+            if not row:
+                raise HTTPException(404, detail="Appointment not found")
+            if row.status in {"cancelled", "completed"} and row.status != body.status:
+                raise HTTPException(409, detail="Create a new booking to reserve another slot.")
+            data = {"status": body.status}
+            if body.status == "cancelled" and row.status != "cancelled" and row.calendar_sync != "disabled":
+                data["calendar_sync"] = "pending"
+            row = await tx.appointment.update(where={"id": appointment_id}, data=data)
+    if row.calendar_sync == "pending":
+        try:
+            await sync_calendar(appointment_id)
+        except Exception:
+            pass  # Saved status and pending sync are returned on the next list request.
     return {"id": row.id, "status": row.status}
+
+
+@router.post("/appointments/{appointment_id}/calendar-sync")
+async def retry_calendar(appointment_id: int, _: str = Depends(get_current_active_user)):
+    try:
+        await sync_calendar(appointment_id)
+    except Exception as exc:
+        raise HTTPException(502, detail="Calendar sync is still pending. Check calendar access and retry.") from exc
+    return {"id": appointment_id}

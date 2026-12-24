@@ -15,7 +15,7 @@ from app.config import config
 from app.db.database import AsyncSessionLocal, init_db
 from app.middleware import LoggingMiddleware, MetricsMiddleware, rate_limit
 from app.monitoring.logging_config import get_call_logger, logger
-from app.monitoring.metrics import call_duration, calls_total, setup_metrics
+from app.monitoring.metrics import call_duration, calls_total, service_health, setup_metrics
 from app.services.redis_service import RedisService
 from app.services.tts_service import ElevenLabsTTS
 from app.services.twilio_handler import TwilioHandler
@@ -29,6 +29,8 @@ twilio_handler = TwilioHandler()
 async def lifespan(app: FastAPI):
     """Application lifespan events."""
     logger.info("Starting FlexVoice Voice Agent...")
+    if not config.TWILIO_AUTH_TOKEN and not config.unsigned_local_calls():
+        raise RuntimeError("Set TWILIO_AUTH_TOKEN or explicitly enable local call simulation in development.")
     await init_db()
     await redis_service.connect()
     try:
@@ -134,7 +136,7 @@ async def handle_incoming_call(request: Request, _: None = Depends(verify_twilio
 
 
 @app.post("/webhook/gather")
-async def handle_gather(request: Request, _: None = Depends(verify_twilio_request), __: None = Depends(rate_limit)):
+async def handle_gather(request: Request, _: None = Depends(verify_twilio_request)):
     form = await request.form()
     call_sid = form.get("CallSid", "")
     from_number = form.get("From", "")
@@ -183,7 +185,7 @@ async def handle_gather(request: Request, _: None = Depends(verify_twilio_reques
 
 
 @app.post("/webhook/status")
-async def handle_status(request: Request, _: None = Depends(verify_twilio_request), __: None = Depends(rate_limit)):
+async def handle_status(request: Request, _: None = Depends(verify_twilio_request)):
     form = await request.form()
     call_sid = form.get("CallSid")
     call_status = form.get("CallStatus")
@@ -191,7 +193,7 @@ async def handle_status(request: Request, _: None = Depends(verify_twilio_reques
     call_logger = get_call_logger(call_sid)
     call_logger.info(f"Call status: {call_status}")
 
-    terminal = call_status in ["completed", "failed", "busy", "no-answer"]
+    terminal = call_status in ["completed", "failed", "busy", "no-answer", "canceled"]
     if terminal:
         await redis_service.delete_session(call_sid)
         await redis_service.clear_conversation(call_sid)
@@ -261,4 +263,7 @@ async def health_check():
     except Exception:
         pass
 
-    return health_status
+    ready = health_status["services"]["postgres"] and health_status["services"]["redis"]
+    service_health.labels(service="flexvoice").set(int(ready))
+    health_status["status"] = "healthy" if ready else "degraded"
+    return JSONResponse(health_status, status_code=200 if ready else 503)

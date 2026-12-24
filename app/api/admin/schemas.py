@@ -1,6 +1,9 @@
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from app.schedule import validate_week
 
 
 class LoginRequest(BaseModel):
@@ -9,6 +12,35 @@ class LoginRequest(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
+    weekly_hours: dict[str, str] | None = None
+    services: dict[str, int] | None = None
+
+    @field_validator("weekly_hours")
+    @classmethod
+    def valid_week(cls, value):
+        return validate_week(value) if value is not None else value
+
+    @field_validator("services")
+    @classmethod
+    def valid_services(cls, value):
+        if value is None:
+            return None
+        if not value or any(not k.strip() or k != k.strip() or len(k) > 80 or not 1 <= v <= 720 for k, v in value.items()):
+            raise ValueError("Each service needs a name and a duration of 1 to 720 minutes.")
+        if len({k.casefold() for k in value}) != len(value):
+            raise ValueError("Service names must be unique.")
+        return value
+
+    @field_validator("company_timezone")
+    @classmethod
+    def valid_zone(cls, value):
+        try:
+            if value is not None:
+                ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("Unknown business timezone.") from exc
+        return value
+
     agent_name: Optional[str] = Field(default=None, max_length=120)
     greeting: Optional[str] = Field(default=None, max_length=2000)
     company_name: Optional[str] = Field(default=None, max_length=200)
@@ -34,4 +66,4 @@ class SynthesizeRequest(BaseModel):
 
 
 class AppointmentUpdate(BaseModel):
-    status: str = Field(..., max_length=30)
+    status: Literal["scheduled", "confirmed", "cancelled", "completed"]

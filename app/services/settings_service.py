@@ -1,4 +1,6 @@
 import time
+import json
+from app.schedule import DEFAULT_SERVICES, legacy_week, spoken_hours
 from typing import Any, Dict, Optional
 
 from app.config import config
@@ -9,6 +11,8 @@ _FIELDS = {
     "agent_name": "AGENT_NAME",
     "greeting": None,
     "company_name": "COMPANY_NAME",
+    "weekly_hours": None,
+    "services": None,
     "company_hours": "COMPANY_HOURS",
     "company_address": "COMPANY_ADDRESS",
     "company_phone": "COMPANY_PHONE",
@@ -60,6 +64,12 @@ class SettingsService:
             # DB not reachable yet — fall back to env defaults for the running agent.
             pass
 
+        if merged["weekly_hours"] is None:
+            merged["weekly_hours"] = legacy_week(merged["company_hours"] or "")
+        else:
+            merged["weekly_hours"] = json.loads(merged["weekly_hours"])
+            merged["company_hours"] = spoken_hours(merged["weekly_hours"])
+        merged["services"] = json.loads(merged["services"]) if merged["services"] else DEFAULT_SERVICES.copy()
         self._cache = merged
         self._cache_at = now
         return merged
@@ -67,6 +77,15 @@ class SettingsService:
     async def update(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Persist settings (only known fields, skipping nulls) and invalidate the cache."""
         clean = {k: v for k, v in data.items() if k in WRITABLE_FIELDS and v is not None}
+        if "company_hours" in clean and "weekly_hours" not in clean:
+            clean["weekly_hours"] = legacy_week(clean["company_hours"])
+            if not clean["weekly_hours"]:
+                raise ValueError("Please configure opening intervals for each weekday.")
+        if "weekly_hours" in clean:
+            clean["company_hours"] = spoken_hours(clean["weekly_hours"])
+        for field in ("weekly_hours", "services"):
+            if field in clean:
+                clean[field] = json.dumps(clean[field])
         async with AsyncSessionLocal() as db:
             row = await db.agentsettings.find_unique(where={"id": 1})
             if row:

@@ -10,10 +10,12 @@ def _clean_phone(phone: str) -> str:
     return re.sub(r"[^\d+]", "", phone or "")[:20]
 
 
-async def save_customer_data(name: str, phone: str, email: str = None) -> Dict[str, Any]:
+async def save_customer_data(name: str, phone: str, email: str = None, *, caller_number: str) -> Dict[str, Any]:
     """Save or update customer data (writes are always confirmed by the caller first)."""
     name = (name or "").strip()[:120]
     phone = _clean_phone(phone)
+    if not caller_number or phone != _clean_phone(caller_number):
+        return {"success": False, "message": "I can only save contact details for the number you called from."}
     if not name or not phone:
         return {"success": False, "message": "I need both a name and phone number."}
     if email:

@@ -140,6 +140,20 @@ class RedisService:
         return json.loads(data) if data else None
 
     @_safe(lambda: False)
+    async def replace_pending_action(self, call_sid: str, expected: dict, action: dict) -> bool:
+        await self.connect()
+        script = """
+        local current = redis.call('GET', KEYS[1])
+        if (not current and ARGV[1] == '{}') or current == ARGV[1] then
+            redis.call('SET', KEYS[1], ARGV[2], 'EX', 3600)
+            return 1
+        end
+        return 0
+        """
+        return bool(await self.redis_client.eval(script, 1, f"pending_action:{call_sid}",
+                                                  json.dumps(expected), json.dumps(action)))
+
+    @_safe(lambda: False)
     async def claim_pending_action(self, call_sid: str, expected: dict) -> bool:
         """Only one callback can execute the exact draft the caller reviewed."""
         await self.connect()

@@ -56,9 +56,7 @@ export default function AppointmentsPage() {
     setUpdatingId(appt.id);
     try {
       await api.updateAppointment(appt.id, status);
-      setAppointments((prev) =>
-        prev.map((a) => (a.id === appt.id ? { ...a, status } : a))
-      );
+      await load(statusFilter);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to update status");
     } finally {
@@ -93,6 +91,7 @@ export default function AppointmentsPage() {
         ) : error ? (
           <div className="p-6">
             <ErrorBanner message={error} />
+            <button onClick={() => load(statusFilter)}>Reload appointments</button>
           </div>
         ) : appointments.length === 0 ? (
           <EmptyState
@@ -124,7 +123,7 @@ export default function AppointmentsPage() {
                       </p>
                     </td>
                     <td className="px-6 py-3 text-slate-600">
-                      {titleCase(appt.appointment_type)}
+                      {titleCase(appt.appointment_type)} ({appt.duration_minutes} min)
                     </td>
                     <td className="px-6 py-3 text-slate-600">
                       {[appt.vehicle_year, appt.vehicle_make, appt.vehicle_model]
@@ -146,7 +145,7 @@ export default function AppointmentsPage() {
                         <Select
                           value={appt.status ?? "scheduled"}
                           onChange={(e) => changeStatus(appt, e.target.value as AppointmentStatus)}
-                          disabled={updatingId === appt.id}
+                          disabled={updatingId === appt.id || ["completed", "cancelled"].includes(appt.status ?? "")}
                           className="h-8 w-32 py-1 text-xs"
                         >
                           {STATUSES.map((s) => (
@@ -155,6 +154,16 @@ export default function AppointmentsPage() {
                             </option>
                           ))}
                         </Select>
+                        {appt.calendar_sync === "pending" && (
+                          <button className="text-sm underline" onClick={async () => {
+                            try {
+                              await api.retryCalendar(appt.id);
+                              await load(statusFilter);
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : "Sync failed");
+                            }
+                          }}>Retry calendar sync</button>
+                        )}
                       </div>
                     </td>
                   </tr>

@@ -33,6 +33,8 @@ const TIMEZONES = [
 const LLM_MODELS = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"];
 
 const EMPTY: Settings = {
+  weekly_hours: {},
+  services: {},
   agent_name: null,
   greeting: null,
   company_name: null,
@@ -52,6 +54,7 @@ const EMPTY: Settings = {
 export default function SettingsPage() {
   const [form, setForm] = useState<Settings>(EMPTY);
   const [loading, setLoading] = useState(true);
+  const [serviceText, setServiceText] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -62,6 +65,7 @@ export default function SettingsPage() {
     try {
       const s = await api.getSettings();
       setForm(s);
+      setServiceText(Object.entries(s.services).map(([name, minutes]) => name + " = " + minutes).join("\n"));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load settings");
     } finally {
@@ -83,11 +87,20 @@ export default function SettingsPage() {
     setNotice(null);
     setError(null);
     try {
+      const services: Record<string, number> = {};
+      for (const line of serviceText.split("\n").filter((s) => s.trim())) {
+        const match = line.match(/^(.+?)\s*=\s*(\d+)\s*$/);
+        if (!match || Object.prototype.hasOwnProperty.call(services, match[1].trim())) {
+          throw new Error("Enter each service once, for example Consultation = 30.");
+        }
+        services[match[1].trim()] = Number(match[2]);
+      }
       const updated = await api.updateSettings({
         agent_name: form.agent_name ?? undefined,
         greeting: form.greeting ?? undefined,
         company_name: form.company_name ?? undefined,
-        company_hours: form.company_hours ?? undefined,
+        weekly_hours: form.weekly_hours,
+        services,
         company_address: form.company_address ?? undefined,
         company_phone: form.company_phone ?? undefined,
         company_timezone: form.company_timezone ?? undefined,
@@ -98,7 +111,7 @@ export default function SettingsPage() {
       setNotice("Settings saved — the voice agent picks these up on its next call.");
       window.setTimeout(() => setNotice(null), 4000);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Save failed");
+      setError(err instanceof Error ? err.message : "Save failed");
     } finally {
       setSaving(false);
     }
@@ -169,12 +182,19 @@ export default function SettingsPage() {
             <Input value={form.company_phone ?? ""} onChange={(e) => set("company_phone", e.target.value)} />
           </Field>
           <div className="sm:col-span-2">
-            <Field label="Hours">
-              <Input
-                value={form.company_hours ?? ""}
-                onChange={(e) => set("company_hours", e.target.value)}
-                placeholder="Monday through Friday 9 AM to 6 PM"
-              />
+            <Field label="Weekly hours" hint="Use 24-hour intervals, such as 09:00-12:00,13:00-17:00. Leave closed days empty.">
+              <div className="grid gap-2">
+                {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(day => (
+                  <div key={day} className="flex items-center gap-3">
+                    <span className="w-10">{day}</span>
+                    <Input aria-label={day + " opening hours"} value={form.weekly_hours[day] ?? ""}
+                      onChange={e => set("weekly_hours", {...form.weekly_hours, [day]: e.target.value})} />
+                  </div>
+                ))}
+              </div>
+            </Field>
+            <Field label="Bookable services" hint="One service per line, in the form Consultation = 30 (minutes).">
+              <Textarea rows={4} value={serviceText} onChange={e => setServiceText(e.target.value)} />
             </Field>
           </div>
           <div className="sm:col-span-2">

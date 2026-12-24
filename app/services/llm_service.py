@@ -22,7 +22,7 @@ class Details(BaseModel):
 
 class CallerTurn(BaseModel):
     intent: Literal["book", "question", "status", "discard_draft", "save_contact",
-                    "lookup_contact", "other"]
+                    "lookup_contact", "availability", "staff", "other"]
     details: Details = Field(default_factory=Details)
     appointment_id: int | None = None
     fact_ids: list[int] = Field(default_factory=list)
@@ -49,9 +49,12 @@ reference supplied after being asked. Use question for business questions even d
 booking. Select only numbered facts directly answering the question; prefer configured
 business details over a generic FAQ. Use an empty list for unknown information.
 A turn may both provide booking details and ask a question. Preserve both.
-Use other for unsupported requests, including changing an already booked appointment."""
+Use availability for open times. Resolve a requested service to its catalog name only if
+it clearly matches. Use staff for rescheduling or cancelling an existing appointment or
+asking for a person. Discarding an unfinished draft is different. When a caller picks an
+offered time, resolve it using the recent conversation. Use other for unsupported requests."""
         context = {
-            "business_time": local_time.isoformat(), "business_hours": settings["company_hours"],
+            "services": settings["services"], "business_time": local_time.isoformat(), "business_hours": settings["company_hours"],
             "business_instructions": settings.get("agent_instructions"), "facts": dict(enumerate(facts)),
             "draft": draft, "recent_conversation": history[-10:], "newest_turn": speech,
         }

@@ -18,7 +18,8 @@ Step "Waiting for Postgres to accept connections"
 $dbUrl = if ($env:PRISMA_DATABASE_URL) { $env:PRISMA_DATABASE_URL } else { "postgresql://flexvoice:flexvoice123@localhost:5434/flexvoice_db" }
 $ok = $false
 for ($i = 0; $i -lt 30; $i++) {
-    if (& ".venv\Scripts\python.exe" -c "import socket,sys; sys.exit(0 if socket.create_connection(('localhost',5434),2) else 1)" 2>$null) { $ok = $true; break }
+    & ".venv\Scripts\python.exe" -c "import socket; socket.create_connection(('localhost',5434),2).close()" 2>$null
+    if ($LASTEXITCODE -eq 0) { $ok = $true; break }
     Start-Sleep -Seconds 2
 }
 if (-not $ok) { Write-Error "Postgres did not become reachable on :5434"; exit 1 }

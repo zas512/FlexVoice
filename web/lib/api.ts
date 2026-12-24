@@ -116,6 +116,8 @@ export const api = {
     apiFetch<Appointment[]>(
       `/api/admin/appointments${status ? `?status=${status}` : ""}`
     ),
+  retryCalendar: (id: number) =>
+    apiFetch<{ id: number }>(`/api/admin/appointments/${id}/calendar-sync`, { method: "POST" }),
   updateAppointment: (id: number, status: string) =>
     apiFetch<{ id: number; status: string }>(`/api/admin/appointments/${id}`, {
       method: "PATCH",

@@ -41,7 +41,7 @@ async def list_appointments(
     if status:
         where["status"] = status
     return await db.appointment.find_many(
-        where=where, order={"created_at": "desc"}, take=limit
+        where=where, order={"created_at": "desc"}, take=limit, include={"customer": True}
     )
 
 
