@@ -139,10 +139,7 @@ def _canonical_uri(request: Request) -> str:
 async def verify_twilio_request(request: Request) -> None:
     """Reject webhook requests that are not signed by Twilio.
 
-    Signature validation is only enforced when TWILIO_AUTH_TOKEN is set (i.e. in any
-    real deployment). Without a configured auth token the endpoint refuses to pass
-    silently instead: it logs a warning and allows the request so local development
-    stays possible before Twilio credentials are wired up.
+    Unsigned simulation requires explicit development configuration.
     """
     from twilio.request_validator import RequestValidator
 

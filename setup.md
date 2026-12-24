@@ -57,6 +57,18 @@ the admin credentials from step 2. If startup fails, inspect the logs:
 
     docker compose logs --tail 100 flexvoice-app web postgres redis
 
+In Settings, configure bookable service names and durations, the business timezone,
+and opening intervals for each weekday. For split shifts, enter intervals such as
+09:00-12:00,13:00-17:00. An empty day is closed. Existing weekday-range settings
+are converted when possible. Review the weekly editor before accepting calls.
+The initial catalog offers Consultation and Service, both 60 minutes.
+
+For remote dashboard access, set PUBLIC_API_URL to the public HTTPS API origin and
+WEB_ORIGIN to the dashboard origin in .env. Rebuild the web container after changing
+PUBLIC_API_URL. For a production deployment set ENVIRONMENT=production and configure
+TWILIO_AUTH_TOKEN. Unsigned simulation is available only in development when
+ALLOW_UNSIGNED_LOCAL_CALLS=true.
+
 4. Test locally
 ---------------
 Run the booking tests inside the API container:
@@ -107,8 +119,16 @@ a time within business hours. When the agent reads back the details, change
 the time once, then say "Yes, please" after the revised readback.
 
 Listen for the appointment reference. Refresh Appointments in the dashboard
-and check the name, date, and revised time. Each appointment occupies one
-hour on the shared schedule.
+and check the name, date, and revised time. The service duration determines how much time it occupies on the shared schedule.
+
+For an existing appointment change, the agent records a callback request. Staff
+review the number and reason under Calls > Requested callbacks, contact the caller,
+and mark it handled. A caller using the original calling number can also ask for
+their recent active bookings if they missed the reference.
+
+With Google Calendar connected, staff can cancel a booking from Appointments.
+If a calendar operation fails, the row offers Retry calendar sync. Retry after
+restoring calendar access. The booking reference is issued from the database.
 
 If the call fails, watch the API logs while dialing:
 

@@ -1,7 +1,8 @@
 from datetime import date, datetime, time, timedelta
 from uuid import uuid4
-from app.schedule import is_open, service_for
+from app.schedule import DAYS, intervals, is_open, service_for
 from typing import Any, Dict, Optional
+import logging
 
 from app.booking_flow import booking_prompt, clean_phone
 from app.config import config
@@ -11,6 +12,7 @@ from app.db.database import AsyncSessionLocal
 from app.services.calendar_service import GoogleCalendarService
 from app.monitoring.metrics import appointments_booked
 
+logger = logging.getLogger(__name__)
 calendar_service = GoogleCalendarService()
 
 async def occupied_periods(db, day):
@@ -45,12 +47,13 @@ async def available_times(day_string, duration, settings, requested=None):
 
     request_ok = requested is not None and free(datetime.fromisoformat(f"{day_string}T{requested}"))
     alternatives = []
-    for minute in range(0, 1440, 15):
-        start = midnight + timedelta(minutes=minute)
-        if free(start):
-            alternatives.append(start.strftime("%I:%M %p").lstrip("0"))
-            if len(alternatives) == 3:
-                break
+    for opening, closing in intervals(week.get(DAYS[day.weekday()], "")):
+        for minute in range(opening, closing - duration + 1, 15):
+            start = midnight + timedelta(minutes=minute)
+            if free(start):
+                alternatives.append(start.strftime("%I:%M %p").lstrip("0"))
+                if len(alternatives) == 3:
+                    return request_ok, alternatives
     return request_ok, alternatives
 
 
@@ -73,7 +76,7 @@ async def sync_calendar(appointment_id):
                     await calendar_service.remove_event(event_id)
             else:
                 event = await calendar_service.create_appointment(
-                    row.customer.name, row.customer.phone, row.appointment_type, "",
+                    row.booking_name or row.customer.name, row.customer.phone, row.appointment_type, "",
                     row.preferred_date, row.preferred_time, row.duration_minutes,
                     event_id=event_id, timezone=row.booked_timezone)
                 if not event.get("event_id"):
@@ -85,7 +88,7 @@ async def sync_calendar(appointment_id):
 
 async def book_appointment(customer_phone, customer_name, appointment_type="service",
                            vehicle_make="", vehicle_model="", vehicle_year="",
-                           preferred_date="", preferred_time="", call_sid=None, booking_key=None,
+                           preferred_date="", preferred_time="", call_sid=None, calling_number=None, booking_key=None,
                            reviewed_duration=None, reviewed_timezone=None):
     booking_key = booking_key or uuid4().hex
     unavailable = {"unavailable": True, "message": "That slot is unavailable. What other time works for you?"}
@@ -94,7 +97,7 @@ async def book_appointment(customer_phone, customer_name, appointment_type="serv
             existing = await db.appointment.find_unique(where={"booking_key": booking_key})
             if existing:
                 return receipt(existing)
-        settings = await settings_service.get()
+        settings = await settings_service.get(force=True)
         service = service_for(appointment_type, settings["services"])
         if not service:
             return {"message": "The service list has changed. Please choose an available service.", "review": True}
@@ -126,7 +129,8 @@ async def book_appointment(customer_phone, customer_name, appointment_type="serv
                 customer = await tx.customer.upsert(where={"phone": phone},
                     data={"create": {"phone": phone, "name": customer_name}, "update": {}})
                 appointment = await create_appointment(tx, customer.id, {
-                    "booking_key": booking_key, "appointment_type": name, "duration_minutes": duration,
+                    "booking_key": booking_key, "booking_name": customer_name, "calling_number": clean_phone(calling_number) or None,
+                    "appointment_type": name, "duration_minutes": duration,
                     "booked_timezone": settings["company_timezone"], "vehicle_make": vehicle_make,
                     "vehicle_model": vehicle_model, "vehicle_year": vehicle_year,
                     "preferred_date": preferred_date, "preferred_time": preferred_time, "status": "scheduled",
@@ -135,6 +139,7 @@ async def book_appointment(customer_phone, customer_name, appointment_type="serv
                 if call_sid:
                     await update_call_log(tx, call_sid, outcome="booked_appointment")
     except Exception:
+        logger.exception("Reservation could not be verified")
         return {"message": "I couldn't verify the reservation. Say yes to retry the same request."}
 
     appointments_booked.labels(type=name).inc()
@@ -146,6 +151,12 @@ async def book_appointment(customer_phone, customer_name, appointment_type="serv
     return receipt(appointment)
 
 
+def caller_appointments(phone):
+    # Older reservations predate the stored calling number and used the customer phone.
+    return {"OR": [{"calling_number": phone},
+                   {"calling_number": None, "customer": {"is": {"phone": phone}}}]}
+
+
 async def check_appointment_status(appointment_id: int, caller_number: Optional[str] = None) -> Dict[str, Any]:
     """Check the status of an existing appointment."""
     try:
@@ -154,7 +165,7 @@ async def check_appointment_status(appointment_id: int, caller_number: Optional[
             if not phone:
                 return {"success": False, "message": "I need a verified calling number to check an appointment."}
             appointment = await db.appointment.find_first(where={
-                "id": int(appointment_id), "customer": {"is": {"phone": phone}}
+                "id": int(appointment_id), **caller_appointments(phone)
             })
             if appointment:
                 return {

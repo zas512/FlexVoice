@@ -132,12 +132,44 @@ class BookingConversation(unittest.IsolatedAsyncioTestCase):
             ready, _ = booking_prompt(details, "America/Chicago", "Monday through Friday 9 AM to 6 PM")
             self.assertFalse(ready)
 
+    async def test_hours_and_duration_are_enforced(self):
+        from app.schedule import is_open, legacy_week
+        from datetime import datetime
+        week = legacy_week("Mon-Fri 9 AM to 6 PM")
+        self.assertFalse(is_open(datetime(2030, 3, 3, 12), 15, week, "UTC"))
+        self.assertTrue(is_open(datetime(2030, 3, 4, 17, 30), 30, week, "UTC"))
+        self.assertFalse(is_open(datetime(2030, 3, 4, 17, 30), 45, week, "UTC"))
+        self.assertEqual(legacy_week("Usually open"), {})
+
+    async def test_contact_change_requires_matching_caller(self):
+        from app.tools.customer_tools import save_customer_data
+        result = await save_customer_data("Caller", "+12025550123", caller_number="+12025550456")
+        self.assertFalse(result["success"])
+
+    async def test_unsigned_local_option_is_ignored_in_production(self):
+        from app.auth import verify_twilio_request
+        from app.config import config
+        from fastapi import HTTPException
+        with patch.object(config, "TWILIO_AUTH_TOKEN", ""), patch.object(config, "ENVIRONMENT", "production"):
+            with patch.dict(os.environ, {"ALLOW_UNSIGNED_LOCAL_CALLS": "true"}):
+                with self.assertRaises(HTTPException) as rejected:
+                    await verify_twilio_request(None)
+        self.assertEqual(rejected.exception.status_code, 503)
+
+    async def test_failed_dependencies_return_unready(self):
+        from app import main
+        with patch.object(main, "AsyncSessionLocal", side_effect=RuntimeError("offline")):
+            with patch.object(main.redis_service, "connect", side_effect=RuntimeError("offline")):
+                response = await main.health_check()
+        self.assertEqual(response.status_code, 503)
+
     async def test_signed_twilio_gather_returns_spoken_confirmation(self):
         import httpx
         from xml.etree import ElementTree
         from twilio.request_validator import RequestValidator
         from app import main
 
+        self.memory.track_active_call = AsyncMock(return_value=True)
         self.memory.get_session = AsyncMock(return_value={"status": "active"})
         self.enterContext(patch.object(main, "redis_service", self.memory))
         self.enterContext(patch.object(main.tts_service, "text_to_speech", return_value=b""))

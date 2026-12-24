@@ -18,6 +18,7 @@ import {
 } from "@/components/ui";
 
 export default function CallsPage() {
+  const [callbacks, setCallbacks] = useState<Awaited<ReturnType<typeof api.getCallbacks>>>([]);
   const [calls, setCalls] = useState<CallLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +30,8 @@ export default function CallsPage() {
     setLoading(true);
     setError(null);
     try {
-      const rows = await api.getCalls(from || undefined, to || undefined);
+      const [rows, pending] = await Promise.all([api.getCalls(from || undefined, to || undefined), api.getCallbacks()]);
+      setCallbacks(pending);
       setCalls(rows);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load calls");
@@ -60,6 +62,24 @@ export default function CallsPage() {
         <p className="mt-1 text-sm text-slate-500">Recent calls with transcript review</p>
       </header>
 
+      {callbacks.length > 0 && (
+        <Card>
+          <CardHeader title="Requested callbacks" />
+          {callbacks.map(request => (
+            <div key={request.id} className="flex items-center justify-between gap-4 px-6 py-3">
+              <div><strong>{request.phone}</strong><p>{request.reason}</p></div>
+              <Button size="sm" onClick={async () => {
+                try {
+                  await api.completeCallback(request.id);
+                  await load(dateFrom, dateTo);
+                } catch {
+                  setError("Could not complete the callback.");
+                }
+              }}>Mark handled</Button>
+            </div>
+          ))}
+        </Card>
+      )}
       <Card>
         <CardHeader
           title={`${calls.length} call${calls.length === 1 ? "" : "s"}`}

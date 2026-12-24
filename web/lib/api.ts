@@ -45,7 +45,9 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     let detail = `${res.status} ${res.statusText}`;
     try {
       const body = await res.json();
-      detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail ?? body);
+      detail = Array.isArray(body.detail)
+        ? body.detail.map((issue: {msg: string}) => issue.msg).join(" ")
+        : typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail ?? body);
     } catch {
       // Non-JSON error body — keep the status text.
     }
@@ -112,6 +114,9 @@ export const api = {
   },
   getCallAnalytics: (period: string = "24h") =>
     apiFetch<CallAnalytics>(`/api/admin/analytics/calls?period=${period}`),
+  getCallbacks: () => apiFetch<{id: number; phone: string; reason: string}[]>("/api/admin/callbacks"),
+  completeCallback: (id: number) =>
+    apiFetch<{id: number}>(`/api/admin/callbacks/${id}/complete`, {method: "POST"}),
   getAppointments: (status?: string) =>
     apiFetch<Appointment[]>(
       `/api/admin/appointments${status ? `?status=${status}` : ""}`

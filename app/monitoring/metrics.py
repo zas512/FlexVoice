@@ -101,5 +101,4 @@ def setup_metrics(app: FastAPI):
     
     instrumentator.instrument(app).expose(app, endpoint="/metrics")
     
-    # Set service health to 1 (healthy)
-    service_health.labels(service="flexvoice").set(1)
+    # Readiness probes report the current state of required dependencies.

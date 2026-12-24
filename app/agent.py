@@ -12,7 +12,7 @@ from app.monitoring.metrics import calls_total
 from app.services.llm_service import LLMService
 from app.services.redis_service import RedisService
 from app.services.settings_service import settings_service
-from app.tools.appointment_tools import available_times, book_appointment, check_appointment_status
+from app.tools.appointment_tools import available_times, book_appointment, check_appointment_status, caller_appointments
 from app.tools.company_tools import business_facts
 from app.tools.customer_tools import get_customer_info, save_customer_data
 
@@ -78,17 +78,18 @@ class VoiceAgent:
         settings = await settings_service.get()
         expected = deepcopy(draft)
         reply = normalized_reply(speech)
+        confirmations = {"yes", "yeah", "yep", "yes please", "yes please do", "confirm", "yes confirm",
+                         "go ahead", "yes go ahead", "correct", "that's correct", "book it", "yes book it",
+                         "sounds good", "okay", "sure", "1"}
         if draft.get("committing"):
-            return await self._commit(draft)
+            if reply in confirmations:
+                return await self._commit(draft)
+            return "Your last confirmation is still being checked. Say yes to retrieve or retry that reservation."
         if draft.get("receipt"):
-            if reply in {"yes", "yes please", "confirm", "1"}:
+            if reply in confirmations:
                 return draft["receipt"]
             draft = {}
-        if draft.get("ready") and reply in {
-            "yes", "yeah", "yep", "yes please", "yes please do", "confirm", "yes confirm",
-            "go ahead", "yes go ahead", "correct", "that's correct", "book it", "yes book it",
-            "sounds good", "okay", "sure", "1",
-        }:
+        if draft.get("ready") and reply in confirmations:
             if draft["intent"] == "book":
                 draft["committing"] = True
                 if not await self.redis.replace_pending_action(self.current_call_sid, expected, draft):
@@ -125,8 +126,8 @@ class VoiceAgent:
                 return f"Please contact the front desk at {settings['company_phone']} about an existing appointment."
             try:
                 async with AsyncSessionLocal() as db:
-                    await update_call_log(db, self.current_call_sid, outcome="staff_callback",
-                                          summary=f"Staff callback requested at {phone}: {speech[:500]}")
+                    await update_call_log(db, self.current_call_sid, outcome="staff_callback", callback_pending=True,
+                                          summary=f"Requested change: {speech[:500]}")
             except Exception:
                 return f"I couldn't record your callback request. Please contact {settings['company_phone']}."
             return "I've recorded your callback request for the front desk. Your existing appointment is unchanged."
@@ -137,7 +138,7 @@ class VoiceAgent:
                     return "Please contact the front desk to look up your appointment."
                 async with AsyncSessionLocal() as db:
                     rows = await db.appointment.find_many(
-                        where={"customer": {"is": {"phone": phone}}, "status": {"in": ["scheduled", "confirmed"]}},
+                        where={**caller_appointments(phone), "status": {"in": ["scheduled", "confirmed"]}},
                         order={"created_at": "desc"}, take=3)
                 if not rows:
                     return "I found no active bookings for this calling number. Do you have a reference?"
@@ -235,7 +236,7 @@ class VoiceAgent:
             return "Please repeat the appointment details so I can check the slot."
         details["customer_phone"] = details.pop("phone")
         details.pop("email", None)
-        result = await book_appointment(**details, call_sid=self.current_call_sid, booking_key=draft["booking_key"],
+        result = await book_appointment(**details, call_sid=self.current_call_sid, calling_number=self.caller_number, booking_key=draft["booking_key"],
                                         reviewed_duration=draft.get("reviewed_duration"),
                                         reviewed_timezone=draft.get("reviewed_timezone"))
         if result.get("success"):

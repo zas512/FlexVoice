@@ -61,8 +61,8 @@ class SettingsService:
                     if value is not None:
                         merged[field] = value
         except Exception:
-            # DB not reachable yet — fall back to env defaults for the running agent.
-            pass
+            # Without the saved schedule we cannot promise that a slot is open.
+            merged["weekly_hours"] = "{}"
 
         if merged["weekly_hours"] is None:
             merged["weekly_hours"] = legacy_week(merged["company_hours"] or "")

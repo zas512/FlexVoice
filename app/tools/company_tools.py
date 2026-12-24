@@ -3,7 +3,8 @@ from app.db.database import AsyncSessionLocal
 
 
 async def business_facts(settings: dict) -> list[dict]:
-    facts = []
+    facts = [{"topic": "bookable services and durations", "answer": "We offer " + ", ".join(
+        f"{name} ({minutes} minutes)" for name, minutes in settings["services"].items()) + "."}]
     for field, label in (("hours", "Our hours are"), ("address", "Our address is"),
                          ("phone", "Our phone number is"), ("name", "Our company is")):
         value = settings.get(f"company_{field}")
@@ -12,6 +13,6 @@ async def business_facts(settings: dict) -> list[dict]:
     async with AsyncSessionLocal() as db:
         rows = await get_company_info(db)
     for row in rows:
-        if row.answer and not (row.category == "hours" and settings.get("company_hours")):
+        if row.answer and row.category not in {"hours", "services"}:
             facts.append({"topic": row.question or row.category, "answer": row.answer})
     return facts

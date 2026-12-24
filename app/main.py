@@ -152,6 +152,7 @@ async def handle_gather(request: Request, _: None = Depends(verify_twilio_reques
             media_type="application/xml",
         )
 
+    await redis_service.track_active_call(call_sid)
     user_input = (speech or digits or "").strip()
     if normalized_reply(user_input) in {"goodbye", "bye", "that's all goodbye", "thank you goodbye"}:
         return Response(content=twilio_handler.end_call("Thanks for calling. Goodbye!"), media_type="application/xml")

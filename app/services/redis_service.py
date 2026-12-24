@@ -1,4 +1,5 @@
 import json
+import time
 from typing import Any, Dict, List, Optional
 
 import redis.asyncio as redis
@@ -177,16 +178,17 @@ class RedisService:
     @_safe(lambda: False)
     async def track_active_call(self, call_sid: str) -> bool:
         await self.connect()
-        await self.redis_client.sadd("active_calls", call_sid)
+        await self.redis_client.zadd("active_calls:expiry", {call_sid: time.time() + 3600})
         return True
 
     @_safe(lambda: False)
     async def untrack_active_call(self, call_sid: str) -> bool:
         await self.connect()
-        await self.redis_client.srem("active_calls", call_sid)
+        await self.redis_client.zrem("active_calls:expiry", call_sid)
         return True
 
     @_safe(lambda: 0)
     async def get_active_call_count(self) -> int:
         await self.connect()
-        return await self.redis_client.scard("active_calls")
+        await self.redis_client.zremrangebyscore("active_calls:expiry", "-inf", time.time())
+        return await self.redis_client.zcard("active_calls:expiry")

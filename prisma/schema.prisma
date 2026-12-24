@@ -32,6 +32,8 @@ model Appointment {
   preferred_time   String?
   status           String?    @default("scheduled")
   duration_minutes Int         @default(60)
+  booking_name     String?
+  calling_number   String?
   booking_key      String?     @unique
   booked_timezone  String?
   calendar_sync    String      @default("disabled")
@@ -46,6 +48,7 @@ model Appointment {
 }
 
 model CallLog {
+  callback_pending Boolean   @default(false)
   id               Int       @id @default(autoincrement())
   call_sid         String?   @unique
   caller_number    String?

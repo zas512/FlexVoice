@@ -146,6 +146,20 @@ async def get_calls(
     return await analytics.get_call_history(date_from, date_to)
 
 
+@router.get("/callbacks")
+async def pending_callbacks(_: str = Depends(get_current_active_user)):
+    async with AsyncSessionLocal() as db:
+        rows = await db.calllog.find_many(where={"callback_pending": True}, order={"created_at": "asc"})
+    return [{"id": r.id, "phone": r.caller_number, "reason": r.summary} for r in rows]
+
+
+@router.post("/callbacks/{call_id}/complete")
+async def complete_callback(call_id: int, _: str = Depends(get_current_active_user)):
+    async with AsyncSessionLocal() as db:
+        await db.calllog.update_many(where={"id": call_id}, data={"callback_pending": False})
+    return {"id": call_id}
+
+
 @router.get("/analytics/calls")
 async def get_call_analytics(
     period: str = "24h", _: str = Depends(get_current_active_user)
@@ -187,7 +201,7 @@ async def list_appointments(
             "calendar_sync": a.calendar_sync,
             "created_at": a.created_at.isoformat() if a.created_at else None,
             "customer": {
-                "name": a.customer.name if a.customer else None,
+                "name": a.booking_name or a.customer.name,
                 "phone": a.customer.phone if a.customer else None,
                 "email": a.customer.email if a.customer else None,
             }
