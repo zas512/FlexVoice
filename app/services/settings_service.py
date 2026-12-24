@@ -1,10 +1,15 @@
-import time
 import json
-from app.schedule import DEFAULT_SERVICES, legacy_week, spoken_hours
-from typing import Any, Dict, Optional
+import logging
+import time
+from typing import Any, cast
 
+from prisma.types import AgentSettingsCreateInput, AgentSettingsUpdateInput
+
+from app.booking.schedule import DEFAULT_SERVICES, legacy_week, spoken_hours
 from app.config import config
-from app.db.database import AsyncSessionLocal
+from app.db.database import database_session
+
+logger = logging.getLogger(__name__)
 
 # Field name -> (env fallback)
 _FIELDS = {
@@ -38,22 +43,26 @@ class SettingsService:
     """
 
     def __init__(self, cache_ttl_seconds: float = 5.0):
-        self._cache: Optional[Dict[str, Any]] = None
+        self._cache: dict[str, Any] | None = None
         self._cache_at: float = 0.0
         self._cache_ttl = cache_ttl_seconds
 
-    async def get(self, *, force: bool = False) -> Dict[str, Any]:
+    async def get(self, *, force: bool = False) -> dict[str, Any]:
         """Return current settings as a flat dict (DB value or env fallback)."""
         now = time.time()
-        if not force and self._cache is not None and (now - self._cache_at) < self._cache_ttl:
+        if (
+            not force
+            and self._cache is not None
+            and (now - self._cache_at) < self._cache_ttl
+        ):
             return self._cache
 
-        merged: Dict[str, Any] = {
+        merged: dict[str, Any] = {
             field: getattr(config, _FIELDS[field]) if _FIELDS[field] else None
             for field in _FIELDS
         }
         try:
-            async with AsyncSessionLocal() as db:
+            async with database_session() as db:
                 row = await db.agentsettings.find_unique(where={"id": 1})
             if row:
                 for field in _FIELDS:
@@ -61,6 +70,7 @@ class SettingsService:
                     if value is not None:
                         merged[field] = value
         except Exception:
+            logger.exception("Reading saved business settings failed")
             # Without the saved schedule we cannot promise that a slot is open.
             merged["weekly_hours"] = "{}"
 
@@ -69,14 +79,20 @@ class SettingsService:
         else:
             merged["weekly_hours"] = json.loads(merged["weekly_hours"])
             merged["company_hours"] = spoken_hours(merged["weekly_hours"])
-        merged["services"] = json.loads(merged["services"]) if merged["services"] else DEFAULT_SERVICES.copy()
+        merged["services"] = (
+            json.loads(merged["services"])
+            if merged["services"]
+            else DEFAULT_SERVICES.copy()
+        )
         self._cache = merged
         self._cache_at = now
         return merged
 
-    async def update(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    async def update(self, data: dict[str, Any]) -> dict[str, Any]:
         """Persist settings (only known fields, skipping nulls) and invalidate the cache."""
-        clean = {k: v for k, v in data.items() if k in WRITABLE_FIELDS and v is not None}
+        clean = {
+            k: v for k, v in data.items() if k in WRITABLE_FIELDS and v is not None
+        }
         if "company_hours" in clean and "weekly_hours" not in clean:
             clean["weekly_hours"] = legacy_week(clean["company_hours"])
             if not clean["weekly_hours"]:
@@ -86,17 +102,18 @@ class SettingsService:
         for field in ("weekly_hours", "services"):
             if field in clean:
                 clean[field] = json.dumps(clean[field])
-        async with AsyncSessionLocal() as db:
+        async with database_session() as db:
             row = await db.agentsettings.find_unique(where={"id": 1})
             if row:
-                await db.agentsettings.update(where={"id": 1}, data=clean)
+                await db.agentsettings.update(
+                    where={"id": 1}, data=cast(AgentSettingsUpdateInput, clean)
+                )
             else:
-                await db.agentsettings.create(data={"id": 1, **clean})
+                await db.agentsettings.create(
+                    data=cast(AgentSettingsCreateInput, {"id": 1, **clean})
+                )
         self._cache = None
         return await self.get(force=True)
-
-    async def invalidate(self) -> None:
-        self._cache = None
 
 
 settings_service = SettingsService()

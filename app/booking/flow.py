@@ -1,8 +1,8 @@
 import re
-from app.schedule import legacy_week, is_open
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from app.booking.schedule import is_open, legacy_week
 
 QUESTIONS = {
     "appointment_type": "What would you like to book an appointment for?",
@@ -23,16 +23,27 @@ def booking_prompt(details, timezone, hours=None, *, weekly_hours=None, duration
         if not details.get(field):
             return False, question
     try:
-        start = datetime.fromisoformat(f"{details['preferred_date']}T{details['preferred_time']}")
-        if start.strftime("%Y-%m-%d %H:%M") != f"{details['preferred_date']} {details['preferred_time']}":
+        start = datetime.fromisoformat(
+            f"{details['preferred_date']}T{details['preferred_time']}"
+        )
+        if (
+            start.strftime("%Y-%m-%d %H:%M")
+            != f"{details['preferred_date']} {details['preferred_time']}"
+        ):
             raise ValueError("Expected a local date and minute")
     except ValueError:
         return False, "Could you give me the date and time again?"
     if start <= datetime.now(ZoneInfo(timezone)).replace(tzinfo=None):
-        return False, "That time has passed. What future date and time would you prefer?"
+        return (
+            False,
+            "That time has passed. What future date and time would you prefer?",
+        )
     week = weekly_hours if weekly_hours is not None else legacy_week(hours or "")
     if not is_open(start, duration, week, timezone):
-        return False, f"Our hours are {hours}. What other day and time would work for a {duration}-minute appointment?"
+        return (
+            False,
+            f"Our hours are {hours}. What other day and time would work for a {duration}-minute appointment?",
+        )
     when = start.strftime("%A, %B %d, %Y at %I:%M %p")
     return True, (
         f"A {details['appointment_type']} appointment for {details['customer_name']} on {when}, "

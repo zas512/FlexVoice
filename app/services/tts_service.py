@@ -38,6 +38,8 @@ class ElevenLabsTTS:
         model_id: str | None = None,
     ) -> bytes:
         """Convert text to speech and return audio bytes (mp3)."""
+        if not config.ELEVENLABS_API_KEY:
+            return b""
         settings = await settings_service.get()
         voice = (
             voice_id or settings["elevenlabs_voice_id"] or config.ELEVENLABS_VOICE_ID
@@ -69,25 +71,3 @@ class ElevenLabsTTS:
         except ApiError, httpx.HTTPError:
             logger.exception("ElevenLabs TTS failed")
             return b""
-
-    async def text_to_speech_stream(self, text: str):
-        """Stream audio chunks for real-time playback (used by future streaming paths)."""
-        settings = await settings_service.get()
-        voice = settings["elevenlabs_voice_id"] or config.ELEVENLABS_VOICE_ID
-        model = settings["elevenlabs_model"] or config.ELEVENLABS_MODEL
-
-        def _stream():
-            client = self._get_client()
-            return client.text_to_speech.convert(
-                voice_id=voice,
-                text=text,
-                model_id=model,
-                output_format=self._output_format,
-            )
-
-        try:
-            for chunk in await asyncio.to_thread(_stream):
-                yield chunk
-        except ApiError, httpx.HTTPError:
-            logger.exception("ElevenLabs TTS stream failed")
-            raise

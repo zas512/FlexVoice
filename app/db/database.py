@@ -1,4 +1,6 @@
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from prisma import Prisma
 
@@ -23,27 +25,6 @@ async def disconnect_db() -> None:
         await prisma.disconnect()
 
 
-class _PrismaSessionContext:
-    async def __aenter__(self) -> Prisma:
-        return await ensure_db_connected()
-
-    async def __aexit__(self, exc_type, exc, tb) -> bool:
-        return False
-
-
-class _PrismaSessionFactory:
-    def __call__(self) -> _PrismaSessionContext:
-        return _PrismaSessionContext()
-
-
-AsyncSessionLocal = _PrismaSessionFactory()
-
-
-async def get_db():
-    db = await ensure_db_connected()
-    yield db
-
-
-async def init_db():
-    """Ensure the database client is connected (schema is managed via `prisma migrate`)."""
-    await ensure_db_connected()
+@asynccontextmanager
+async def database_session() -> AsyncIterator[Prisma]:
+    yield await ensure_db_connected()

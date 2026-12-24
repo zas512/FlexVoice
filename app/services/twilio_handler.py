@@ -1,4 +1,4 @@
-from twilio.twiml.voice_response import VoiceResponse, Gather
+from twilio.twiml.voice_response import Gather, VoiceResponse
 
 from app.config import config
 
@@ -16,7 +16,9 @@ class TwilioHandler:
     def audio_url(self, token: str) -> str:
         return f"{self.public_base_url}/audio/{token}"
 
-    def create_gather_response(self, prompt_text: str = None, prompt_audio_url: str = None) -> str:
+    def create_gather_response(
+        self, prompt_text: str | None = None, prompt_audio_url: str | None = None
+    ) -> str:
         """Create a response that plays a prompt and collects speech/DTMF input."""
         resp = VoiceResponse()
         gather = Gather(
@@ -36,13 +38,7 @@ class TwilioHandler:
         resp.append(gather)
         return str(resp)
 
-    def create_call_response(self, audio_url: str = None, text: str = None) -> str:
-        """Create a TwiML response with audio or text, then gather input."""
-        return self.create_gather_response(
-            prompt_text=text, prompt_audio_url=audio_url
-        )
-
-    def end_call(self, message: str = None, audio_url: str = None) -> str:
+    def end_call(self, message: str | None = None, audio_url: str | None = None) -> str:
         """End the call with an optional goodbye message or audio."""
         resp = VoiceResponse()
         if audio_url:

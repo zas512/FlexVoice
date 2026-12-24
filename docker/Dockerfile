@@ -1,6 +1,7 @@
 FROM python:3.14-slim
 
 WORKDIR /app
+ENV UV_NO_DEV=1
 
 # System dependencies (Prisma engine needs libssl; curl for healthchecks)
 RUN apt-get update && apt-get install -y --no-install-recommends \

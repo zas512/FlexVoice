@@ -10,8 +10,8 @@ import sys
 # Allow importing the app package when run as a plain script.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.config import config  # noqa: E402
-from app.db.database import AsyncSessionLocal  # noqa: E402
+from app.config import config
+from app.db.database import database_session
 
 COMPANY_INFO = [
     {
@@ -96,7 +96,7 @@ async def seed_admin_user(db) -> None:
 
 
 async def main() -> None:
-    async with AsyncSessionLocal() as db:
+    async with database_session() as db:
         await seed_company_info(db)
         await seed_agent_settings(db)
         await seed_admin_user(db)

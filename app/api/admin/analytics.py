@@ -1,27 +1,25 @@
 from collections import Counter
-from datetime import datetime, time, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime, time, timedelta
+from typing import Any
 
-from app.db.database import AsyncSessionLocal
-from app.services.redis_service import RedisService
-
-redis_service = RedisService()
+from app.db.database import database_session
+from app.services.redis_service import redis_service
 
 _SUCCESS_OUTCOMES = {"booked_appointment", "transferred", "message_taken"}
 
 
 def _start_of_day(now: datetime) -> datetime:
-    return datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
+    return datetime.combine(now.date(), time.min, tzinfo=UTC)
 
 
 class AnalyticsService:
-    async def get_dashboard_stats(self) -> Dict[str, Any]:
+    async def get_dashboard_stats(self) -> dict[str, Any]:
         """Get real-time dashboard statistics."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         today_start = _start_of_day(now)
         today_end = today_start + timedelta(days=1)
 
-        async with AsyncSessionLocal() as db:
+        async with database_session() as db:
             calls_today = await db.calllog.count(
                 where={"created_at": {"gte": today_start, "lt": today_end}}
             )
@@ -53,15 +51,15 @@ class AnalyticsService:
         }
 
     async def get_call_history(
-        self, date_from: Optional[str] = None, date_to: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
+        self, date_from: str | None = None, date_to: str | None = None
+    ) -> list[dict[str, Any]]:
         """Get recent calls with optional date filtering."""
         from app.db.crud import list_call_logs
 
         since = datetime.fromisoformat(date_from) if date_from else None
         until = datetime.fromisoformat(date_to) if date_to else None
 
-        async with AsyncSessionLocal() as db:
+        async with database_session() as db:
             calls = await list_call_logs(db, date_from=since, date_to=until, limit=100)
 
         return [
@@ -78,15 +76,17 @@ class AnalyticsService:
             for c in calls
         ]
 
-    async def get_call_analytics(self, period: str = "24h") -> Dict[str, Any]:
+    async def get_call_analytics(self, period: str = "24h") -> dict[str, Any]:
         """Get call analytics aggregated in Python from recent rows."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         hours = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30}.get(period, 24)
         since = now - timedelta(hours=hours)
 
-        async with AsyncSessionLocal() as db:
+        async with database_session() as db:
             rows = await db.calllog.find_many(
-                where={"created_at": {"gte": since}}, order={"created_at": "desc"}, take=1000
+                where={"created_at": {"gte": since}},
+                order={"created_at": "desc"},
+                take=1000,
             )
 
         hourly: Counter = Counter()
@@ -109,19 +109,21 @@ class AnalyticsService:
             "avg_duration": round(avg, 2),
         }
 
-    async def get_appointment_analytics(self) -> Dict[str, Any]:
+    async def get_appointment_analytics(self) -> dict[str, Any]:
         """Get appointment booking analytics."""
-        async with AsyncSessionLocal() as db:
+        async with database_session() as db:
             appointments = await db.appointment.find_many(take=1000)
 
-        types: Counter = Counter(a.appointment_type for a in appointments if a.appointment_type)
+        types: Counter = Counter(
+            a.appointment_type for a in appointments if a.appointment_type
+        )
         statuses: Counter = Counter(a.status for a in appointments if a.status)
         return {
             "appointment_types": dict(types),
             "status_distribution": dict(statuses),
         }
 
-    async def get_performance_metrics(self) -> Dict[str, Any]:
+    async def get_performance_metrics(self) -> dict[str, Any]:
         """Best-effort agent performance metrics derived from available data."""
         stats = await self.get_dashboard_stats()
         return {

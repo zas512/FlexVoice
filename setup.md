@@ -148,3 +148,20 @@ Press Ctrl+C in the ngrok terminal, then run:
 The named database volume retains your bookings. To resume the local app:
 
     docker compose up -d flexvoice-app web
+
+Development checks
+------------------
+From the project root on Windows, create the project's Python 3.14 environment
+if needed, activate it, and install the locked dependencies:
+
+    uv venv --allow-existing --python 3.14 .venv
+    .\.venv\Scripts\Activate.ps1
+    uv sync --active --frozen
+    prisma generate
+    ruff check .
+    ruff format --check .
+    pyright
+    python -m unittest discover -s tests
+
+On macOS/Linux, activate with `source .venv/bin/activate`. For the dashboard,
+run `npm ci`, `npm run lint` and `npm run build` from the web directory.

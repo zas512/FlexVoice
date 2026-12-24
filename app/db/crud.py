@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 
 # --- Customer operations -------------------------------------------------------
@@ -26,14 +26,6 @@ async def create_appointment(db, customer_id: int, appointment_data: dict) -> An
     return await db.appointment.create(data=data)
 
 
-async def get_appointments_by_customer(db, customer_id: int) -> list[Any]:
-    return await db.appointment.find_many(where={"customer_id": customer_id})
-
-
-async def get_appointment(db, appointment_id: int) -> Any | None:
-    return await db.appointment.find_unique(where={"id": appointment_id})
-
-
 async def list_appointments(
     db, status: str | None = None, limit: int = 200
 ) -> list[Any]:
@@ -41,13 +33,10 @@ async def list_appointments(
     if status:
         where["status"] = status
     return await db.appointment.find_many(
-        where=where, order={"created_at": "desc"}, take=limit, include={"customer": True}
-    )
-
-
-async def update_appointment_status(db, appointment_id: int, status: str) -> Any | None:
-    return await db.appointment.update(
-        where={"id": appointment_id}, data={"status": status}
+        where=where,
+        order={"created_at": "desc"},
+        take=limit,
+        include={"customer": True},
     )
 
 
@@ -86,66 +75,9 @@ async def list_call_logs(
     )
 
 
-async def count_call_logs(
-    db,
-    date_from: datetime | None = None,
-    date_to: datetime | None = None,
-    outcome: str | None = None,
-) -> int:
-    where: dict[str, Any] = {}
-    ranges: list[dict[str, Any]] = []
-    if date_from:
-        ranges.append({"created_at": {"gte": date_from}})
-    if date_to:
-        ranges.append({"created_at": {"lte": date_to}})
-    if ranges:
-        where["AND"] = ranges
-    if outcome:
-        where["outcome"] = outcome
-    return await db.calllog.count(where=where)
-
-
 # --- Company info operations ---------------------------------------------------
 async def get_company_info(db, category: str | None = None) -> list[Any]:
     where: dict[str, Any] = {"is_active": True}
     if category:
         where["category"] = category
     return await db.companyinfo.find_many(where=where)
-
-
-async def search_company_info(db, query_text: str) -> list[Any]:
-    # Keep broad and database-portable search semantics using Prisma string filters.
-    return await db.companyinfo.find_many(
-        where={
-            "is_active": True,
-            "question": {"contains": query_text, "mode": "insensitive"},
-        }
-    )
-
-
-# --- User operations -----------------------------------------------------------
-async def get_user_by_username(db, username: str) -> Any | None:
-    return await db.user.find_unique(where={"username": username})
-
-
-async def create_user(db, username: str, hashed_password: str, full_name: str | None = None) -> Any:
-    return await db.user.create(
-        data={
-            "username": username,
-            "hashed_password": hashed_password,
-            "full_name": full_name,
-            "is_active": True,
-        }
-    )
-
-
-# --- Agent settings ------------------------------------------------------------
-async def get_settings_row(db) -> Any | None:
-    return await db.agentsettings.find_unique(where={"id": 1})
-
-
-async def upsert_settings(db, data: dict) -> Any:
-    existing = await db.agentsettings.find_unique(where={"id": 1})
-    if existing:
-        return await db.agentsettings.update(where={"id": 1}, data=data)
-    return await db.agentsettings.create(data={"id": 1, **data})

@@ -21,8 +21,17 @@ class Details(BaseModel):
 
 
 class CallerTurn(BaseModel):
-    intent: Literal["book", "question", "status", "discard_draft", "save_contact",
-                    "lookup_contact", "availability", "staff", "other"]
+    intent: Literal[
+        "book",
+        "question",
+        "status",
+        "discard_draft",
+        "save_contact",
+        "lookup_contact",
+        "availability",
+        "staff",
+        "other",
+    ]
     details: Details = Field(default_factory=Details)
     appointment_id: int | None = None
     fact_ids: list[int] = Field(default_factory=list)
@@ -54,14 +63,25 @@ it clearly matches. Use staff for rescheduling or cancelling an existing appoint
 asking for a person. Discarding an unfinished draft is different. When a caller picks an
 offered time, resolve it using the recent conversation. Use other for unsupported requests."""
         context = {
-            "services": settings["services"], "business_time": local_time.isoformat(), "business_hours": settings["company_hours"],
-            "business_instructions": settings.get("agent_instructions"), "facts": dict(enumerate(facts)),
-            "draft": draft, "recent_conversation": history[-10:], "newest_turn": speech,
+            "services": settings["services"],
+            "business_time": local_time.isoformat(),
+            "business_hours": settings["company_hours"],
+            "business_instructions": settings.get("agent_instructions"),
+            "facts": dict(enumerate(facts)),
+            "draft": draft,
+            "recent_conversation": history[-10:],
+            "newest_turn": speech,
         }
         response = await self._client.aio.models.generate_content(
             model=settings["llm_model"] or config.LLM_MODEL,
             contents=json.dumps(context),
-            config=types.GenerateContentConfig(system_instruction=instructions, temperature=0,
-                response_mime_type="application/json", response_schema=CallerTurn),
+            config=types.GenerateContentConfig(
+                system_instruction=instructions,
+                temperature=0,
+                response_mime_type="application/json",
+                response_schema=CallerTurn,
+            ),
         )
+        if not response.text:
+            raise ValueError("Gemini returned no caller turn.")
         return CallerTurn.model_validate_json(response.text)

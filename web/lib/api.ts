@@ -10,7 +10,7 @@ import type {
   VoicesResponse,
 } from "./types";
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export const TOKEN_KEY = "flexvoice_token";
 
@@ -35,7 +35,7 @@ function authHeaders(options: RequestInit = {}): Record<string, string> {
   return headers;
 }
 
-export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...options,
     headers: authHeaders(options),
@@ -61,7 +61,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 }
 
 // Raw fetch for binary responses (e.g. TTS synthesis returns mp3 bytes).
-export async function apiFetchBlob(path: string, options: RequestInit = {}): Promise<Blob> {
+async function apiFetchBlob(path: string, options: RequestInit = {}): Promise<Blob> {
   const res = await fetch(`${API_URL}${path}`, {
     ...options,
     headers: authHeaders(options),

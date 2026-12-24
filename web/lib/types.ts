@@ -55,7 +55,7 @@ export interface CallLogEntry {
   created_at: string | null;
 }
 
-export interface AppointmentCustomer {
+interface AppointmentCustomer {
   name: string | null;
   phone: string | null;
   email: string | null;

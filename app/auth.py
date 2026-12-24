@@ -1,5 +1,5 @@
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
 import bcrypt
 from fastapi import Depends, HTTPException, Request, status
@@ -8,7 +8,7 @@ from jose import JWTError, jwt
 from pydantic import BaseModel
 
 from app.config import config
-from app.db.database import AsyncSessionLocal, ensure_db_connected
+from app.db.database import database_session
 
 # Security configuration
 ALGORITHM = "HS256"
@@ -23,14 +23,10 @@ class Token(BaseModel):
     token_type: str
 
 
-class TokenData(BaseModel):
-    username: Optional[str] = None
-
-
 class User(BaseModel):
     username: str
-    full_name: Optional[str] = None
-    disabled: Optional[bool] = None
+    full_name: str | None = None
+    disabled: bool | None = None
 
 
 def get_password_hash(password: str) -> str:
@@ -41,14 +37,16 @@ def get_password_hash(password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a password against its hash."""
     try:
-        return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+        return bcrypt.checkpw(
+            plain_password.encode("utf-8"), hashed_password.encode("utf-8")
+        )
     except ValueError:
         return False
 
 
-async def get_user(username: str) -> Optional[dict]:
+async def get_user(username: str) -> dict | None:
     """Look up a user from the database."""
-    async with AsyncSessionLocal() as db:
+    async with database_session() as db:
         row = await db.user.find_unique(where={"username": username})
         if not row:
             return None
@@ -60,7 +58,7 @@ async def get_user(username: str) -> Optional[dict]:
         }
 
 
-async def authenticate_user(username: str, password: str) -> Optional[dict]:
+async def authenticate_user(username: str, password: str) -> dict | None:
     """Authenticate user credentials."""
     user = await get_user(username)
     if not user:
@@ -74,7 +72,7 @@ async def ensure_admin_user() -> None:
     """Idempotently create the admin user from env vars (used at startup + seed)."""
     if not config.ADMIN_PASSWORD:
         return
-    async with AsyncSessionLocal() as db:
+    async with database_session() as db:
         existing = await db.user.find_unique(where={"username": config.ADMIN_USERNAME})
         if existing:
             return
@@ -88,10 +86,10 @@ async def ensure_admin_user() -> None:
         )
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     """Create a JWT access token."""
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=15))
+    expire = datetime.now(UTC) + (expires_delta or timedelta(minutes=15))
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, config.JWT_SECRET, algorithm=ALGORITHM)
 
@@ -105,21 +103,26 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
     )
     try:
         payload = jwt.decode(token, config.JWT_SECRET, algorithms=[ALGORITHM])
-        username: Optional[str] = payload.get("sub")
+        username: str | None = payload.get("sub")
         if username is None:
             raise credentials_exception
-        token_data = TokenData(username=username)
     except JWTError:
         raise credentials_exception
 
-    user = await get_user(username=token_data.username)
+    user = await get_user(username=username)
     if user is None:
         raise credentials_exception
 
-    return User(username=user["username"], full_name=user["full_name"], disabled=user["disabled"])
+    return User(
+        username=user["username"],
+        full_name=user["full_name"],
+        disabled=user["disabled"],
+    )
 
 
-async def get_current_active_user(current_user: User = Depends(get_current_user)) -> User:
+async def get_current_active_user(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
     """Check that the current user is active."""
     if current_user.disabled:
         raise HTTPException(status_code=400, detail="Inactive user")
@@ -146,7 +149,9 @@ async def verify_twilio_request(request: Request) -> None:
     auth_token = config.TWILIO_AUTH_TOKEN
     if not auth_token:
         if not config.unsigned_local_calls():
-            raise HTTPException(status_code=503, detail="Twilio verification is unavailable")
+            raise HTTPException(
+                status_code=503, detail="Twilio verification is unavailable"
+            )
         return
 
     signature = request.headers.get("X-Twilio-Signature", "")

@@ -36,7 +36,6 @@ class Config:
     ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")
     ELEVENLABS_VOICE_NAME = os.getenv("ELEVENLABS_VOICE_NAME", "Rachel")
     ELEVENLABS_MODEL = os.getenv("ELEVENLABS_MODEL", "eleven_flash_v2_5")
-    DEEPGRAM_API_KEY = os.getenv("DEEPGRAM_API_KEY")
 
     # Google Calendar (service account JSON key path; empty disables calendar integration)
     GOOGLE_SERVICE_ACCOUNT_FILE = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE")
@@ -68,13 +67,13 @@ class Config:
 
     # Infra
     REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-    REDIS_PASSWORD = os.getenv("REDIS_PASSWORD")
-    PROMETHEUS_MULTIPROC_DIR = os.getenv("PROMETHEUS_MULTIPROC_DIR")
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
 
     def unsigned_local_calls(self):
-        return (self.ENVIRONMENT.lower() == "development"
-                and os.getenv("ALLOW_UNSIGNED_LOCAL_CALLS", "").lower() == "true")
+        return (
+            self.ENVIRONMENT.lower() == "development"
+            and os.getenv("ALLOW_UNSIGNED_LOCAL_CALLS", "").lower() == "true"
+        )
 
 
 config = Config()

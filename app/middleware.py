@@ -4,11 +4,15 @@ import time
 from fastapi import HTTPException, Request, status
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from app.monitoring.metrics import active_connections, error_counter, request_counter, request_duration
-from app.services.redis_service import RedisService
+from app.monitoring.metrics import (
+    active_connections,
+    error_counter,
+    request_counter,
+    request_duration,
+)
+from app.services.redis_service import redis_service
 
 logger = logging.getLogger(__name__)
-redis_service = RedisService()
 
 
 def _client_identifier(request: Request) -> str:
@@ -68,11 +72,15 @@ class LoggingMiddleware(BaseHTTPMiddleware):
                 endpoint=request.url.path,
                 status=response.status_code,
             ).inc()
-            request_duration.labels(method=request.method, endpoint=request.url.path).observe(duration)
+            request_duration.labels(
+                method=request.method, endpoint=request.url.path
+            ).observe(duration)
             return response
         except Exception as e:
-            error_counter.labels(endpoint=request.url.path, error_type=type(e).__name__).inc()
-            logger.error(f"Error: {str(e)}", exc_info=True)
+            error_counter.labels(
+                endpoint=request.url.path, error_type=type(e).__name__
+            ).inc()
+            logger.exception("Error")
             raise
 
 

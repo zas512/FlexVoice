@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { Settings, Voice, VoicesResponse } from "@/lib/types";
 import {
-  Badge,
   Button,
   Card,
   CardHeader,

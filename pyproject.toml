@@ -1,19 +1,18 @@
 [project]
 name = "flexvoice"
 version = "0.1.0"
-description = "Add your description here"
-readme = "README.md"
+description = "Twilio voice receptionist and appointment booking API"
+readme = "setup.md"
 authors = [
     { name = "Zain Ali", email = "zainalis.914@gmail.com" }
 ]
 requires-python = ">=3.14"
 dependencies = [
-    "deepgram-sdk>=7.6.0",
+    "httpx>=0.28",
+    "google-auth>=2",
     "elevenlabs>=2.60.0",
     "fastapi>=0.141.1",
-    "fastapi-cors>=0.0.6",
     "google-api-python-client>=2.198.0",
-    "google-auth-httplib2>=0.4.0",
     "google-genai>=1.0.0",
     "bcrypt>=4.0",
     "prometheus-client>=0.26.0",
@@ -33,3 +32,25 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.414",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+target-version = "py314"
+extend-exclude = [".codegraph", "web"]
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
+[tool.pyright]
+include = ["app", "scripts", "tests", "prisma/seed.py", "run.py"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.14"
+
+[tool.ruff.lint.isort]
+known-third-party = ["prisma"]

@@ -26,7 +26,10 @@ def main() -> int:
     token = os.getenv("TWILIO_AUTH_TOKEN")
     validator = RequestValidator(token or "")
     if not token:
-        print("TWILIO_AUTH_TOKEN is not set — signature validation is off locally.", file=sys.stderr)
+        print(
+            "TWILIO_AUTH_TOKEN is not set — signature validation is off locally.",
+            file=sys.stderr,
+        )
 
     base = args.url.rstrip("/")
     params = {
@@ -40,7 +43,10 @@ def main() -> int:
     # --- Step 1: incoming call -----------------------------------------------
     url = f"{base}/voice/incoming"
     sig = validator.compute_signature(url, params)
-    headers = {"X-Twilio-Signature": sig, "Content-Type": "application/x-www-form-urlencoded"}
+    headers = {
+        "X-Twilio-Signature": sig,
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
     resp = httpx.post(url, data=params, headers=headers, timeout=60)
     print(f"POST {url}")
     print(f"  status: {resp.status_code}")
@@ -54,7 +60,10 @@ def main() -> int:
     params["CallStatus"] = "in-progress"
     url2 = f"{base}/webhook/gather"
     sig2 = validator.compute_signature(url2, params)
-    headers2 = {"X-Twilio-Signature": sig2, "Content-Type": "application/x-www-form-urlencoded"}
+    headers2 = {
+        "X-Twilio-Signature": sig2,
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
     resp2 = httpx.post(url2, data=params, headers=headers2, timeout=120)
     print(f"POST {url2}")
     print(f"  status: {resp2.status_code}")
