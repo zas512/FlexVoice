@@ -104,7 +104,18 @@ model AgentSettings {
   elevenlabs_similarity  Float?
   llm_model              String?   @default("gemini-2.5-flash")
   agent_instructions     String?
+  guardrails             String?
   updated_at             DateTime? @updatedAt
 
   @@map("agent_settings")
+}
+
+model GuardrailEvent {
+  id         Int      @id @default(autoincrement())
+  call_sid   String
+  decision   String
+  reason     String
+  created_at DateTime @default(now())
+
+  @@map("guardrail_events")
 }

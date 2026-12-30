@@ -24,6 +24,7 @@ class TwilioHandler:
         gather = Gather(
             input="speech dtmf",
             timeout=6,
+            action_on_empty_result=True,
             speech_timeout="auto",
             enhanced=True,
             speech_model="phone_call",

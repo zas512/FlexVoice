@@ -34,6 +34,15 @@ const NAV = [
     ),
   },
   {
+    href: "/guardrails",
+    label: "Guardrails",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5">
+        <path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5L12 2Zm-4 9 3 3 5-5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
+  {
     href: "/calls",
     label: "Call Logs",
     icon: (

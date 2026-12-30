@@ -7,6 +7,8 @@ import type {
   CallLogEntry,
   DashboardStats,
   Settings,
+  Guardrails,
+  GuardrailEvent,
   VoicesResponse,
 } from "./types";
 
@@ -85,6 +87,12 @@ export const api = {
     apiFetch<{ access_token: string; token_type: string }>("/api/admin/login", {
       method: "POST",
       body: JSON.stringify({ username, password }),
+    }),
+  guardrailEvents: () => apiFetch<GuardrailEvent[]>("/api/admin/guardrails/events"),
+  saveGuardrails: (data: Guardrails) =>
+    apiFetch<Guardrails>("/api/admin/guardrails", {
+      method: "PUT",
+      body: JSON.stringify(data),
     }),
   getSettings: () => apiFetch<Settings>("/api/admin/settings"),
   updateSettings: (data: Partial<Settings>) =>

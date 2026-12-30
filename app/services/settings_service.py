@@ -8,6 +8,7 @@ from prisma.types import AgentSettingsCreateInput, AgentSettingsUpdateInput
 from app.booking.schedule import DEFAULT_SERVICES, legacy_week, spoken_hours
 from app.config import config
 from app.db.database import database_session
+from app.guardrails import Guardrails
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,7 @@ _FIELDS = {
     "company_name": "COMPANY_NAME",
     "weekly_hours": None,
     "services": None,
+    "guardrails": None,
     "company_hours": "COMPANY_HOURS",
     "company_address": "COMPANY_ADDRESS",
     "company_phone": "COMPANY_PHONE",
@@ -73,6 +75,11 @@ class SettingsService:
             logger.exception("Reading saved business settings failed")
             # Without the saved schedule we cannot promise that a slot is open.
             merged["weekly_hours"] = "{}"
+            merged["guardrails_unavailable"] = True
+
+        merged["guardrails"] = Guardrails.model_validate_json(
+            merged["guardrails"] if merged["guardrails"] is not None else "{}"
+        ).model_dump()
 
         if merged["weekly_hours"] is None:
             merged["weekly_hours"] = legacy_week(merged["company_hours"] or "")
@@ -99,7 +106,7 @@ class SettingsService:
                 raise ValueError("Please configure opening intervals for each weekday.")
         if "weekly_hours" in clean:
             clean["company_hours"] = spoken_hours(clean["weekly_hours"])
-        for field in ("weekly_hours", "services"):
+        for field in ("weekly_hours", "services", "guardrails"):
             if field in clean:
                 clean[field] = json.dumps(clean[field])
         async with database_session() as db:

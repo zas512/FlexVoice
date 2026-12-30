@@ -1,6 +1,7 @@
 import logging
 from copy import deepcopy
 from datetime import date, time
+from time import time as now
 from uuid import uuid4
 
 from app.booking.flow import booking_prompt, clean_phone, normalized_reply
@@ -13,6 +14,7 @@ from app.booking.reservations import (
 from app.booking.schedule import service_for
 from app.db.crud import create_call_log, update_call_log
 from app.db.database import database_session
+from app.guardrails import Guardrails, audit
 from app.monitoring.metrics import calls_total
 from app.services.llm_service import LLMService
 from app.services.redis_service import RedisService
@@ -21,6 +23,16 @@ from app.tools.company_tools import business_facts
 from app.tools.customer_tools import get_customer_info, save_customer_data
 
 logger = logging.getLogger(__name__)
+
+
+class Blocked(Exception):
+    def __init__(
+        self,
+        reason: str,
+        message: str = "I can't help with that request. Please try another business question.",
+    ):
+        self.reason = reason
+        self.message = message
 
 
 class VoiceAgent:
@@ -34,6 +46,9 @@ class VoiceAgent:
         redis_service: RedisService | None = None,
         caller_number: str | None = None,
     ):
+        self.end_call = False
+        self.review = False
+        self.policy = Guardrails()
         self.llm = LLMService()
         self.redis = redis_service or RedisService()
         self.conversation_history: list[dict[str, str]] = []
@@ -54,35 +69,98 @@ class VoiceAgent:
 
     # --- conversation ----------------------------------------------------------
     async def get_greeting(self) -> str:
-        settings = await settings_service.get()
+        settings = await settings_service.get(force=True)
+        if settings.get("guardrails_unavailable"):
+            raise RuntimeError("Voice policy unavailable")
+        self.policy = Guardrails.model_validate(settings.get("guardrails", {}))
         if settings.get("greeting"):
             greeting = settings["greeting"]
         else:
             greeting = (
                 f"Hi, thanks for calling {settings['company_name']}. I'm "
-                f"{settings['agent_name']}, your AI assistant. I can book an appointment, "
-                "check a status, or answer questions. What can I help you with today?"
+                f"{settings['agent_name']}, your AI assistant. What can I help you with today?"
             )
+        if self.policy.violation(greeting):
+            greeting = "Thanks for calling. I'm your AI assistant. How can I help?"
+            await audit(self.current_call_sid, "block", "unsafe_greeting")
         await self._append("assistant", greeting)
         return greeting
 
-    async def process_input(self, user_input: str) -> str:
+    def _check_details(self, details):
+        if any(
+            len(value) > 160 or self.policy.violation(value)
+            for value in details.values()
+            if value
+        ):
+            raise Blocked("unsafe_details")
+
+    def _require(self, intent):
+        if not self.policy.allows(intent):
+            raise Blocked("disabled_" + intent)
+
+    async def process_input(
+        self, user_input: str, *, started_at: float | None = None
+    ) -> str:
+        self.end_call = self.review = False
         speech = (user_input or "").strip()
-        if not speech:
-            return "I didn't catch that. Could you please repeat?"
-        self.conversation_history = await self.redis.get_conversation_history(
+        settings = await settings_service.get(force=True)
+        if settings.get("guardrails_unavailable"):
+            self.end_call = True
+            await audit(self.current_call_sid, "block", "policy_unavailable")
+            return "I can't process requests right now. Please call back later."
+        self.policy = policy = Guardrails.model_validate(settings.get("guardrails", {}))
+        self.conversation_history = history = await self.redis.get_conversation_history(
             self.current_call_sid, last_n=0
         )
-        history = self.conversation_history.copy()
+        failures = 0
+        for message in reversed(history):
+            if message["role"] == "assistant":
+                if not message.get("failure"):
+                    break
+                failures += 1
+        reason = ""
+        if started_at is not None and now() - started_at >= policy.max_minutes * 60:
+            reason = "duration_limit"
+        elif sum(m["role"] == "user" for m in history) >= policy.max_turns:
+            reason = "turn_limit"
+        elif failures >= policy.max_failures:
+            reason = "failure_limit"
+        if reason:
+            self.end_call = True
+            await audit(self.current_call_sid, "block", reason)
+            return "We've reached the call limit. Please call again for more help. Goodbye."
+
+        try:
+            if not speech:
+                raise Blocked(
+                    "silence", "I didn't catch that. Could you please repeat?"
+                )
+            if len(speech) > 1500:
+                raise Blocked("input_length", "Please make a shorter request.")
+            if violation := policy.violation(speech):
+                raise Blocked(
+                    violation,
+                    "Please avoid sensitive information and stick to business requests.",
+                )
+            draft = await self.redis.get_pending_action(self.current_call_sid) or {}
+            response = await self._handle_turn(speech, history, draft, settings)
+            if policy.violation(response):
+                raise Blocked("unsafe_response")
+        except Blocked as exc:
+            reason = exc.reason
+            response = exc.message
+            speech = "[redacted]"
+            await audit(self.current_call_sid, "block", reason)
+            if failures + 1 >= policy.max_failures:
+                self.end_call = True
+                await audit(self.current_call_sid, "block", "failure_limit")
+                response = "I'm unable to help further. Please contact the front desk. Goodbye."
         await self._append("user", speech)
-        draft = await self.redis.get_pending_action(self.current_call_sid) or {}
-        response = await self._handle_turn(speech, history, draft)
-        await self._append("assistant", response)
+        await self._append("assistant", response, failure=bool(reason))
         await self._update_call_log()
         return response
 
-    async def _handle_turn(self, speech, history, draft):
-        settings = await settings_service.get()
+    async def _handle_turn(self, speech, history, draft, settings):
         expected = deepcopy(draft)
         reply = normalized_reply(speech)
         confirmations = {
@@ -104,6 +182,16 @@ class VoiceAgent:
             "sure",
             "1",
         }
+        if (draft.get("ready") or draft.get("committing")) and reply in confirmations:
+            self._require(draft["intent"])
+            self._check_details(draft["details"])
+            if not draft.get("committing") and (
+                not history or not history[-1].get("review")
+            ):
+                raise Blocked(
+                    "review_required",
+                    "Please repeat your details so I can review them before confirming.",
+                )
         if draft.get("committing"):
             if reply in confirmations:
                 return await self._commit(draft)
@@ -151,12 +239,25 @@ class VoiceAgent:
                 return "The request changed. Please repeat your correction."
             return "What would you like to change? You can also say cancel."
 
-        facts = await business_facts(settings)
+        facts = await business_facts(settings) if self.policy.questions else []
+        facts = [f for f in facts if not self.policy.violation(f["answer"])]
+        history = [
+            {"role": m["role"], "content": m["content"]}
+            for m in history[-10:]
+            if not self.policy.violation(m["content"])
+        ]
+        if draft:
+            self._check_details(draft["details"])
         try:
             turn = await self.llm.interpret(speech, history, draft, settings, facts)
-        except Exception:
-            logger.exception("Interpreting the caller turn failed")
-            return "I couldn't understand that turn. Could you say it again?"
+        except Exception as exc:
+            logger.warning(
+                "Interpreting the caller turn failed: %s", type(exc).__name__
+            )
+            raise Blocked(
+                "interpretation_failed",
+                "I couldn't understand that turn. Could you say it again?",
+            ) from exc
         if turn.intent == "discard_draft" and draft:
             if not await self.redis.claim_pending_action(
                 self.current_call_sid, expected
@@ -164,23 +265,14 @@ class VoiceAgent:
                 return "The request changed. Please repeat what you would like to do."
             return "I've dropped that request. What else can I help with?"
 
+        if turn.intent in {"unsafe", "other", "discard_draft"}:
+            raise Blocked(turn.intent)
+        self._require(turn.intent)
+        if turn.fact_ids:
+            self._require("question")
+        self._check_details(turn.details.model_dump(exclude_none=True))
         if turn.intent == "staff":
-            phone = clean_phone(self.caller_number)
-            if not phone:
-                return f"Please contact the front desk at {settings['company_phone']} about an existing appointment."
-            try:
-                async with database_session() as db:
-                    await update_call_log(
-                        db,
-                        self.current_call_sid,
-                        outcome="staff_callback",
-                        callback_pending=True,
-                        summary=f"Requested change: {speech[:500]}",
-                    )
-            except Exception:
-                logger.exception("Saving the callback request failed")
-                return f"I couldn't record your callback request. Please contact {settings['company_phone']}."
-            return "I've recorded your callback request for the front desk. Your existing appointment is unchanged."
+            return await self._callback(settings, "staff")
         if turn.intent == "status":
             if not turn.appointment_id:
                 phone = clean_phone(self.caller_number)
@@ -229,19 +321,22 @@ class VoiceAgent:
                 for i in dict.fromkeys(turn.fact_ids)
                 if 0 <= i < len(facts)
             ]
-            answer = " ".join(answers) or "I don't have that information on file."
+            if not answers:
+                if self.policy.callbacks and self.policy.callback_on_unknown:
+                    return await self._callback(settings, "unknown_question")
+                raise Blocked(
+                    "unknown_question", "I don't have that information on file."
+                )
+            answer = " ".join(answers)
         if turn.intent in {"book", "availability", "save_contact"}:
             intent = "book" if turn.intent == "availability" else turn.intent
             if draft.get("intent") != intent:
                 draft = {"intent": intent, "details": {}}
-        if not draft.get("intent"):
-            return (
-                answer
-                or "I can book a new appointment, check an appointment reference, or answer a business question. How can I help?"
-            )
-
+        if not draft.get("intent") or not self.policy.allows(draft["intent"]):
+            return answer
         details = draft["details"]
-        details.update(turn.details.model_dump(exclude_none=True))
+        if turn.intent != "question":
+            details.update(turn.details.model_dump(exclude_none=True))
         phone = details.get("phone", self.caller_number)
         details["phone"] = clean_phone(phone)
         if draft["intent"] == "book":
@@ -265,12 +360,36 @@ class VoiceAgent:
                 True,
                 f"Save {details['customer_name']} with phone {details['phone']}{email}?",
             )
+        if self.policy.violation(prompt):
+            raise Blocked("unsafe_response")
         draft["ready"] = ready
         if not await self.redis.replace_pending_action(
             self.current_call_sid, expected, draft
         ):
             return "I couldn't keep those details. Please try again."
+        self.review = ready
         return " ".join(part for part in (answer, prompt) if part)
+
+    async def _callback(self, settings, reason):
+        phone = clean_phone(self.caller_number)
+        if not phone:
+            return f"Please contact the front desk at {settings['company_phone']} about an existing appointment."
+        try:
+            async with database_session() as db:
+                await update_call_log(
+                    db,
+                    self.current_call_sid,
+                    outcome="staff_callback",
+                    callback_pending=True,
+                    summary="Caller requested staff assistance."
+                    if reason == "staff"
+                    else "Unanswered business question.",
+                )
+        except Exception:
+            logger.exception("Saving the callback request failed")
+            return f"I couldn't record your callback request. Please contact {settings['company_phone']}."
+        await audit(self.current_call_sid, "escalate", reason)
+        return "I've recorded your callback request for the front desk. Your existing appointment is unchanged."
 
     async def _review_booking(self, draft, settings, asking_times):
         details = draft["details"]
@@ -367,11 +486,14 @@ class VoiceAgent:
         return result["message"]
 
     # --- persistence ----------------------------------------------------------
-    async def _append(self, role: str, content: str):
-        self.conversation_history.append({"role": role, "content": content})
-        await self.redis.add_conversation_message(
-            self.current_call_sid, {"role": role, "content": content}
-        )
+    async def _append(self, role: str, content: str, *, failure=False):
+        message = {"role": role, "content": content}
+        if failure:
+            message["failure"] = "1"
+        elif role == "assistant" and self.review:
+            message["review"] = "1"
+        self.conversation_history.append(message)
+        await self.redis.add_conversation_message(self.current_call_sid, message)
 
     async def _update_call_log(self):
         try:

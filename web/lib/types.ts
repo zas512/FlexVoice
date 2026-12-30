@@ -1,6 +1,28 @@
 // TypeScript types mirroring the /api/admin response shapes.
 
+export interface Guardrails {
+  bookings: boolean;
+  questions: boolean;
+  status: boolean;
+  contacts: boolean;
+  callbacks: boolean;
+  callback_on_unknown: boolean;
+  max_minutes: number;
+  max_turns: number;
+  max_failures: number;
+  restricted_phrases: string[];
+}
+
+export interface GuardrailEvent {
+  id: number;
+  created_at: string;
+  call_sid: string;
+  decision: string;
+  reason: string;
+}
+
 export interface Settings {
+  guardrails?: Guardrails;
   weekly_hours: Record<string, string>;
   services: Record<string, number>;
   agent_name: string | null;

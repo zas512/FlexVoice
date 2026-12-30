@@ -62,6 +62,7 @@ class CallMemory(RedisService):
 class BookingConversation(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.memory = CallMemory()
+        self.audit = self.enterContext(patch("app.agent.audit", new_callable=AsyncMock))
         self.turns = self.enterContext(
             patch("app.agent.LLMService.interpret", new_callable=AsyncMock)
         )

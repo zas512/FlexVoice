@@ -110,20 +110,23 @@ async def handle_gather(
             content=twilio_handler.end_call("Thanks for calling. Goodbye!"),
             media_type="application/xml",
         )
-    if not user_input:
-        twiml = twilio_handler.create_gather_response(
-            prompt_text="I didn't catch that. Could you please repeat?"
-        )
-        return Response(content=twiml, media_type="application/xml")
-
     # Log only the length, not the transcript (transcripts live in the DB).
     call_logger.info(f"User input received ({len(user_input)} chars)")
 
     try:
         agent = VoiceAgent(
-            redis_service=redis_service, call_sid=call_sid, caller_number=from_number
+            redis_service=redis_service,
+            call_sid=call_sid,
+            caller_number=session.get("caller_number", from_number),
         )
-        response_text = await agent.process_input(user_input)
+        response_text = await agent.process_input(
+            user_input, started_at=session.get("started_at")
+        )
+        if agent.end_call:
+            return Response(
+                content=twilio_handler.end_call(response_text),
+                media_type="application/xml",
+            )
     except Exception:
         call_logger.exception("Gather error")
         return Response(

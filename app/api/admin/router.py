@@ -22,6 +22,7 @@ from app.auth import (
 from app.booking.reservations import sync_calendar
 from app.config import config
 from app.db.database import database_session
+from app.guardrails import Guardrails
 from app.services.settings_service import settings_service
 
 logger = logging.getLogger(__name__)
@@ -44,9 +45,26 @@ async def login(body: LoginRequest):
 
 
 # --- Settings ------------------------------------------------------------------
+@router.get("/guardrails/events")
+async def guardrail_events(_: str = Depends(get_current_active_user)):
+    async with database_session() as db:
+        return await db.guardrailevent.find_many(order={"id": "desc"}, take=50)
+
+
+@router.put("/guardrails")
+async def save_guardrails(body: Guardrails, _: str = Depends(get_current_active_user)):
+    saved = await settings_service.update({"guardrails": body.model_dump()})
+    if saved.get("guardrails_unavailable"):
+        raise HTTPException(503, detail="Unable to verify saved guardrails.")
+    return saved["guardrails"]
+
+
 @router.get("/settings")
 async def get_settings(_: str = Depends(get_current_active_user)):
-    return await settings_service.get(force=True)
+    settings = await settings_service.get(force=True)
+    if settings.get("guardrails_unavailable"):
+        raise HTTPException(503, detail="Settings unavailable.")
+    return settings
 
 
 @router.put("/settings")
