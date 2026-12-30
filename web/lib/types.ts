@@ -112,3 +112,46 @@ export type AppointmentStatus =
   | "confirmed"
   | "cancelled"
   | "completed";
+
+export interface EvaluationReport {
+  score: number | null;
+  checks: Record<string, boolean>;
+  compliant: boolean | null;
+  findings: { check: string; recommendation: string }[];
+  turns: number;
+  appointments: number[];
+  callback: boolean;
+  events: { decision: string; reason: string }[];
+  intents: string[];
+  versions: { model: string; prompt: string; policy: string }[];
+  duration: number | null;
+  outcome: string;
+  judge_status: string;
+  judge_model?: string;
+  judge: null | {
+    relevance: number;
+    accuracy: number | null;
+    professionalism: number;
+    intent_understanding: number;
+    resolution: number;
+    repetitive: boolean;
+    hallucination: boolean | null;
+    sentiment: string;
+    finding: string;
+    recommendation: string;
+  };
+}
+
+export interface EvaluationJob {
+  id: number;
+  sid: string;
+  date: string;
+  status: string;
+  report: EvaluationReport | null;
+}
+
+export interface EvaluationBatch {
+  jobs: EvaluationJob[];
+  sample: number;
+  truncated: boolean;
+}

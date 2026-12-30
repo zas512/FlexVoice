@@ -1,15 +1,18 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prisma.errors import PrismaError
 
+from app.api.admin.evaluations import router as eval_router
 from app.api.admin.router import router as admin_router
 from app.api.health import router as health_router
 from app.api.voice import router as voice_router
 from app.auth import ensure_admin_user
 from app.config import config
 from app.db.database import disconnect_db, ensure_db_connected
+from app.evaluations.worker import worker
 from app.middleware import LoggingMiddleware, MetricsMiddleware
 from app.monitoring.logging_config import logger
 from app.monitoring.metrics import setup_metrics
@@ -32,9 +35,13 @@ async def lifespan(app: FastAPI):
         logger.exception("Could not ensure admin user")
 
     logger.info("FlexVoice started successfully!")
+    evaluator = asyncio.create_task(worker())
     try:
         yield
     finally:
+        evaluator.cancel()
+        with suppress(asyncio.CancelledError):
+            await evaluator
         await redis_service.disconnect()
         await disconnect_db()
 
@@ -61,6 +68,7 @@ app.add_middleware(
 )
 
 app.include_router(admin_router)
+app.include_router(eval_router)
 app.include_router(voice_router)
 app.include_router(health_router)
 

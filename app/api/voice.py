@@ -191,6 +191,12 @@ async def handle_status(
                     },
                 )
 
+            if existing and existing.evaluation_trace:
+                await db.execute_raw(
+                    "INSERT INTO evaluations (call_sid) VALUES ($1) ON CONFLICT (call_sid) DO NOTHING",
+                    call_sid,
+                )
+
     return JSONResponse({"status": "ok"})
 
 

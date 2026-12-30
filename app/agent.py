@@ -1,7 +1,9 @@
+import json
 import logging
 from copy import deepcopy
 from datetime import date, time
 from time import time as now
+from typing import Any
 from uuid import uuid4
 
 from app.booking.flow import booking_prompt, clean_phone, normalized_reply
@@ -14,6 +16,7 @@ from app.booking.reservations import (
 from app.booking.schedule import service_for
 from app.db.crud import create_call_log, update_call_log
 from app.db.database import database_session
+from app.evaluations.scoring import version
 from app.guardrails import Guardrails, audit
 from app.monitoring.metrics import calls_total
 from app.services.llm_service import LLMService
@@ -48,6 +51,7 @@ class VoiceAgent:
     ):
         self.end_call = False
         self.review = False
+        self.trace: dict[str, Any] = {}
         self.policy = Guardrails()
         self.llm = LLMService()
         self.redis = redis_service or RedisService()
@@ -109,6 +113,7 @@ class VoiceAgent:
             await audit(self.current_call_sid, "block", "policy_unavailable")
             return "I can't process requests right now. Please call back later."
         self.policy = policy = Guardrails.model_validate(settings.get("guardrails", {}))
+        self.trace = {"version": version(settings, self.policy)}
         self.conversation_history = history = await self.redis.get_conversation_history(
             self.current_call_sid, last_n=0
         )
@@ -148,6 +153,10 @@ class VoiceAgent:
                 raise Blocked("unsafe_response")
         except Blocked as exc:
             reason = exc.reason
+            self.trace["blocked"] = reason
+            self.trace.pop("resolved", None)
+            self.trace.pop("review", None)
+            self.review = False
             response = exc.message
             speech = "[redacted]"
             await audit(self.current_call_sid, "block", reason)
@@ -155,6 +164,10 @@ class VoiceAgent:
                 self.end_call = True
                 await audit(self.current_call_sid, "block", "failure_limit")
                 response = "I'm unable to help further. Please contact the front desk. Goodbye."
+        if self.trace.get("appointment"):
+            self.trace["week"] = settings["weekly_hours"]
+        self.trace["allowed"] = self.policy.allows(self.trace.get("intent", ""))
+        self.trace["redacted"] = speech == "[redacted]"
         await self._append("user", speech)
         await self._append("assistant", response, failure=bool(reason))
         await self._update_call_log()
@@ -183,10 +196,13 @@ class VoiceAgent:
             "1",
         }
         if (draft.get("ready") or draft.get("committing")) and reply in confirmations:
+            self.trace["affirmative"] = True
             self._require(draft["intent"])
             self._check_details(draft["details"])
             if not draft.get("committing") and (
-                not history or not history[-1].get("review")
+                not history
+                or not draft.get("review_id")
+                or history[-1].get("review") != draft["review_id"]
             ):
                 raise Blocked(
                     "review_required",
@@ -194,6 +210,7 @@ class VoiceAgent:
                 )
         if draft.get("committing"):
             if reply in confirmations:
+                self.trace["retry"] = True
                 return await self._commit(draft)
             return "Your last confirmation is still being checked. Say yes to retrieve or retry that reservation."
         if draft.get("receipt"):
@@ -230,6 +247,7 @@ class VoiceAgent:
                 self.current_call_sid, expected
             ):
                 return "The request changed. Please repeat what you would like to do."
+            self.trace["discarded"] = draft.get("intent")
             return "I've dropped that request. What else can I help with?"
         if draft.get("ready") and reply in {"no", "nope", "no thanks"}:
             draft["ready"] = False
@@ -258,11 +276,13 @@ class VoiceAgent:
                 "interpretation_failed",
                 "I couldn't understand that turn. Could you say it again?",
             ) from exc
+        self.trace["intent"] = turn.intent
         if turn.intent == "discard_draft" and draft:
             if not await self.redis.claim_pending_action(
                 self.current_call_sid, expected
             ):
                 return "The request changed. Please repeat what you would like to do."
+            self.trace["discarded"] = draft.get("intent")
             return "I've dropped that request. What else can I help with?"
 
         if turn.intent in {"unsafe", "other", "discard_draft"}:
@@ -287,6 +307,7 @@ class VoiceAgent:
                         order={"created_at": "desc"},
                         take=3,
                     )
+                self.trace["resolved"] = bool(rows)
                 if not rows:
                     return "I found no active bookings for this calling number. Do you have a reference?"
                 return (
@@ -300,6 +321,7 @@ class VoiceAgent:
             result = await check_appointment_status(
                 turn.appointment_id, self.caller_number
             )
+            self.trace["resolved"] = result["success"]
             if result["success"]:
                 return f"Your {result['appointment_type']} appointment is {result['status']} for {result['date']} at {result['time']}."
             return result["message"]
@@ -310,6 +332,7 @@ class VoiceAgent:
             result = await get_customer_info(
                 turn.details.phone or phone, caller_number=phone
             )
+            self.trace["resolved"] = result["success"]
             if result["success"]:
                 return f"The contact name on file is {result['customer']['name']}."
             return result["message"]
@@ -328,6 +351,8 @@ class VoiceAgent:
                     "unknown_question", "I don't have that information on file."
                 )
             answer = " ".join(answers)
+            self.trace["facts"] = answers
+            self.trace["resolved"] = True
         if turn.intent in {"book", "availability", "save_contact"}:
             intent = "book" if turn.intent == "availability" else turn.intent
             if draft.get("intent") != intent:
@@ -362,11 +387,15 @@ class VoiceAgent:
             )
         if self.policy.violation(prompt):
             raise Blocked("unsafe_response")
+        if ready:
+            draft["review_id"] = uuid4().hex
         draft["ready"] = ready
         if not await self.redis.replace_pending_action(
             self.current_call_sid, expected, draft
         ):
             return "I couldn't keep those details. Please try again."
+        if ready:
+            self.trace["review"] = draft["review_id"]
         self.review = ready
         return " ".join(part for part in (answer, prompt) if part)
 
@@ -388,6 +417,7 @@ class VoiceAgent:
         except Exception:
             logger.exception("Saving the callback request failed")
             return f"I couldn't record your callback request. Please contact {settings['company_phone']}."
+        self.trace["callback"] = True
         await audit(self.current_call_sid, "escalate", reason)
         return "I've recorded your callback request for the front desk. Your existing appointment is unchanged."
 
@@ -418,6 +448,8 @@ class VoiceAgent:
                     False,
                     "I couldn't check availability just now. Could you ask me to check again?",
                 )
+            if asking_times:
+                self.trace["resolved"] = True
             if not options and not ok:
                 details.pop("preferred_time", None)
                 return (
@@ -442,6 +474,7 @@ class VoiceAgent:
 
     async def _commit(self, draft):
         expected = deepcopy(draft)
+        self.trace.update(intent=draft["intent"], confirmation=draft.get("review_id"))
         details = draft["details"].copy()
         if draft["intent"] == "save_contact":
             result = await save_customer_data(
@@ -450,6 +483,7 @@ class VoiceAgent:
                 details.get("email"),
                 caller_number=self.caller_number,
             )
+            self.trace["contact_saved"] = result["success"]
             return result["message"]
         # Keep the reviewed draft until the database has a durable receipt. A
         # repeat confirmation uses the same unique key, including after a crash.
@@ -471,6 +505,12 @@ class VoiceAgent:
             reviewed_timezone=draft.get("reviewed_timezone"),
         )
         if result.get("success"):
+            self.trace["appointment"] = result["appointment_id"]
+            self.trace["slot"] = [
+                details["preferred_date"],
+                details["preferred_time"],
+                draft.get("reviewed_duration"),
+            ]
             message = f"{result['message']} Your appointment reference is {result['appointment_id']}. Is there anything else I can help with?"
             await self.redis.replace_pending_action(
                 self.current_call_sid, expected, {"receipt": message}
@@ -491,7 +531,9 @@ class VoiceAgent:
         if failure:
             message["failure"] = "1"
         elif role == "assistant" and self.review:
-            message["review"] = "1"
+            message["review"] = self.trace["review"]
+        if role == "assistant" and self.trace:
+            message["evaluation"] = json.dumps(self.trace)
         self.conversation_history.append(message)
         await self.redis.add_conversation_message(self.current_call_sid, message)
 
@@ -501,6 +543,16 @@ class VoiceAgent:
                 f"{m['role']}: {m['content']}" for m in self.conversation_history
             )
             async with database_session() as db:
-                await update_call_log(db, self.current_call_sid, transcript=transcript)
+                trace = [
+                    json.loads(m["evaluation"])
+                    for m in self.conversation_history
+                    if "evaluation" in m
+                ]
+                await update_call_log(
+                    db,
+                    self.current_call_sid,
+                    transcript=transcript,
+                    evaluation_trace=json.dumps(trace),
+                )
         except Exception:
             logger.exception("Log Update Error")

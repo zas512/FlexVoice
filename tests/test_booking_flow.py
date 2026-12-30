@@ -107,6 +107,95 @@ class BookingConversation(unittest.IsolatedAsyncioTestCase):
             preferred_time="12:00",
         )
 
+    async def test_evaluation_abandoned_draft(self):
+        import json
+
+        from app.evaluations.scoring import score
+
+        await self.complete_draft()
+        await self.say("cancel")
+        trace = [
+            json.loads(m["evaluation"])
+            for m in self.memory.messages
+            if "evaluation" in m
+        ]
+        report = score(trace, [], [])
+        self.assertNotIn("Booking recorded", report["checks"])
+        self.assertIsNone(report["score"])
+
+    async def test_evaluation_judge_sampling_and_failure(self):
+        from types import SimpleNamespace
+
+        from app.evaluations import worker
+
+        db = AsyncMock()
+        db.calllog.find_unique.return_value = SimpleNamespace(
+            evaluation_trace='[{"intent":"question","allowed":true,"resolved":true}]',
+            transcript="test",
+            duration_seconds=8,
+            outcome="completed",
+        )
+        db.appointment.find_many.return_value = []
+        db.guardrailevent.find_many.return_value = []
+        with (
+            patch.object(worker, "judge", side_effect=TimeoutError) as judge,
+            patch.object(worker.config, "GEMINI_API_KEY", "mock"),
+        ):
+            with patch.object(worker.config, "EVAL_GEMINI_PERCENT", 0):
+                local = await worker.evaluate(db, "call")
+            judge.assert_not_awaited()
+            with patch.object(worker.config, "EVAL_GEMINI_PERCENT", 100):
+                fallback = await worker.evaluate(db, "call")
+            judge.assert_awaited_once()
+            assert local and fallback
+            self.assertEqual(local["score"], fallback["score"])
+            self.assertEqual(fallback["judge_status"], "unavailable")
+
+    async def test_evaluation_booking(self):
+        import json
+        from types import SimpleNamespace
+
+        from app.evaluations.scoring import score
+
+        await self.complete_draft()
+        self.book.return_value = {
+            "success": True,
+            "appointment_id": 42,
+            "message": "Booked.",
+        }
+        await self.say("yes")
+        trace = [
+            json.loads(m["evaluation"])
+            for m in self.memory.messages
+            if "evaluation" in m
+        ]
+        row = SimpleNamespace(
+            id=42,
+            preferred_date="2099-03-01",
+            preferred_time="12:00",
+            duration_minutes=30,
+        )
+        report = score(trace, [row], [])
+        self.assertEqual(report["score"], 100)
+        self.assertTrue(report["checks"]["Within opening hours"])
+        self.assertTrue(report["checks"]["Explicit confirmation"])
+        row.preferred_time = "22:00"
+        self.assertFalse(score(trace, [row], [])["compliant"])
+
+    async def test_evaluation_missing_confirmation(self):
+        from types import SimpleNamespace
+
+        from app.evaluations.scoring import score
+
+        trace = [{"intent": "book", "appointment": 42, "allowed": True}]
+        row = SimpleNamespace(
+            id=42, preferred_date="2099-03-01", preferred_time="12:00"
+        )
+        report = score(trace, [row], [])
+        self.assertFalse(report["checks"]["Explicit confirmation"])
+        self.assertFalse(report["compliant"])
+        self.assertFalse(score(trace, [], [])["checks"]["Receipt matches database"])
+
     async def test_guardrails_redact_before_model_and_memory(self):
         for speech, reason in [
             (

@@ -15,6 +15,15 @@ const NAV = [
     ),
   },
   {
+    href: "/evaluations",
+    label: "AI Evaluations",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5">
+        <path d="M3 3v18h18M7 16l4-5 4 2 6-9M16 4h5v5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
+  {
     href: "/voice",
     label: "Voice",
     icon: (

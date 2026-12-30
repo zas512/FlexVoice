@@ -41,6 +41,11 @@ class Config:
     GOOGLE_SERVICE_ACCOUNT_FILE = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE")
     GOOGLE_CALENDAR_ID = os.getenv("GOOGLE_CALENDAR_ID", "primary")
 
+    EVAL_GEMINI_PERCENT = int(os.getenv("EVAL_GEMINI_PERCENT", "0"))
+    if not 0 <= EVAL_GEMINI_PERCENT <= 100:
+        raise ValueError("EVAL_GEMINI_PERCENT must be between 0 and 100")
+    EVAL_MODEL = os.getenv("EVAL_MODEL") or LLM_MODEL
+
     # Networking
     PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000")
     WEB_ORIGIN = os.getenv("WEB_ORIGIN", "http://localhost:3000")

@@ -9,6 +9,7 @@ import type {
   Settings,
   Guardrails,
   GuardrailEvent,
+  EvaluationBatch,
   VoicesResponse,
 } from "./types";
 
@@ -88,6 +89,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
+  evaluations: (start: string, end: string) =>
+    apiFetch<EvaluationBatch>("/api/admin/evaluations?" + new URLSearchParams({ start, end })),
+  evaluationTranscript: (id: number) =>
+    apiFetch<{ transcript: string | null }>("/api/admin/evaluations/" + id),
+  runScenarios: () =>
+    apiFetch<{ name: string; passed: boolean }[]>("/api/admin/evaluations/scenarios", { method: "POST" }),
   guardrailEvents: () => apiFetch<GuardrailEvent[]>("/api/admin/guardrails/events"),
   saveGuardrails: (data: Guardrails) =>
     apiFetch<Guardrails>("/api/admin/guardrails", {

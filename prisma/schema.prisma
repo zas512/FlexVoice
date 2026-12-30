@@ -34,6 +34,7 @@ model Appointment {
   duration_minutes Int         @default(60)
   booking_name     String?
   calling_number   String?
+  call_sid         String?
   booking_key      String?     @unique
   booked_timezone  String?
   calendar_sync    String      @default("disabled")
@@ -43,6 +44,7 @@ model Appointment {
   updated_at       DateTime?
   customer         Customer   @relation(fields: [customer_id], references: [id])
 
+  @@index([call_sid])
   @@index([customer_id])
   @@map("appointments")
 }
@@ -55,6 +57,7 @@ model CallLog {
   caller_name      String?
   duration_seconds Int?
   transcript       String?
+  evaluation_trace String?
   summary          String?
   outcome          String?
   created_at       DateTime? @default(now())
@@ -118,4 +121,17 @@ model GuardrailEvent {
   created_at DateTime @default(now())
 
   @@map("guardrail_events")
+}
+
+model Evaluation {
+  id         Int       @id @default(autoincrement())
+  call_sid   String    @unique
+  created_at DateTime  @default(now())
+  status     String    @default("pending")
+  attempts   Int       @default(0)
+  lease      DateTime?
+  report     String?
+
+  @@index([status, created_at])
+  @@map("evaluations")
 }

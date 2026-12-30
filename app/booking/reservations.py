@@ -212,6 +212,7 @@ async def book_appointment(
                 customer.id,
                 {
                     "booking_key": booking_key,
+                    "call_sid": call_sid,
                     "booking_name": customer_name,
                     "calling_number": clean_phone(calling_number) or None,
                     "appointment_type": name,
